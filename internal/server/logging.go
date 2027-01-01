@@ -99,7 +99,10 @@ func StructuredLogger(next http.Handler) http.Handler {
 			entry.Level = "warn"
 		}
 
-		out, _ := json.Marshal(entry)
-		fmt.Fprintln(os.Stdout, string(out))
+		out, err := json.Marshal(entry)
+		if err == nil {
+			// Best-effort stdout access log write.
+			_, _ = fmt.Fprintln(os.Stdout, string(out))
+		}
 	})
 }

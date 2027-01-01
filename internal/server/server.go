@@ -138,7 +138,8 @@ func safeRecover(next http.Handler) http.Handler {
 				log.Printf("[PANIC] %s %s: %v", r.Method, r.URL.Path, rvr)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusInternalServerError)
-				json.NewEncoder(w).Encode(map[string]interface{}{
+				// Status and headers are already committed.
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
 					"error": map[string]interface{}{
 						"code":    "InternalServerError",
 						"message": "An unexpected error occurred. The server has recovered.",
@@ -184,8 +185,18 @@ func parseServicesFilter() map[string]bool {
 	return allowed
 }
 
+func parseDisableSharedKeyAuth() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) setupRoutes() {
 	allowed := parseServicesFilter()
+	disableSharedKeyAuth := parseDisableSharedKeyAuth()
 
 	// The ARM engine serves only the types registered here and passes every
 	// other path on. It must come before the authorization middleware, which
@@ -221,8 +232,12 @@ func (s *Server) setupRoutes() {
 	}
 	services := []namedService{
 		{"resourcegroups", func() { resourcegroups.NewHandler(s.store, s.armEngine, s.rgCleaners()...).Register(s.router) }},
-		{"blob", func() { blob.NewHandler(s.store).Register(s.router) }},
-		{"table", func() { table.NewHandler(s.store).Register(s.router) }},
+		{"blob", func() {
+			blob.NewHandler(s.store, blob.WithDisableSharedKeyAuth(disableSharedKeyAuth)).Register(s.router)
+		}},
+		{"table", func() {
+			table.NewHandler(s.store, table.WithDisableSharedKeyAuth(disableSharedKeyAuth)).Register(s.router)
+		}},
 		{"queue", func() { queue.NewHandler(s.store).Register(s.router) }},
 		{"keyvault", func() { keyvault.NewHandler(s.store).Register(s.router) }},
 		{"cosmosdb", func() { cosmosdb.NewHandler(s.store).Register(s.router) }},
@@ -348,7 +363,10 @@ func (s *Server) rgCleaners() []resourcegroups.Cleaner {
 func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
 	m := GetMetrics()
 	uptime := time.Since(m.StartTime)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"uptime_seconds": int(uptime.Seconds()),
 		"total_requests": m.TotalRequests.Load(),
 		"total_errors":   m.TotalErrors.Load(),
@@ -377,7 +395,10 @@ func storeBackendName(st *store.Store) string {
 
 func (s *Server) resetHandler(w http.ResponseWriter, r *http.Request) {
 	s.store.Reset()
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":  "reset",
 		"message": "All state cleared",
 	})
@@ -387,7 +408,10 @@ func (s *Server) resetHandler(w http.ResponseWriter, r *http.Request) {
 var Version = "dev"
 
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":        "running",
 		"services":      s.services,
 		"service_count": len(s.services),

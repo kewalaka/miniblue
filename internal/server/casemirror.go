@@ -248,7 +248,7 @@ func (t *routeTrie) match(segs []string, out *[]string, pairs *[][2]string) bool
 func CaseInsensitiveARM(trie *routeTrie) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isBlobDataPlanePath(r.URL.Path) {
+			if isDataPlanePath(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -278,9 +278,12 @@ func CaseInsensitiveARM(trie *routeTrie) func(http.Handler) http.Handler {
 	}
 }
 
-func isBlobDataPlanePath(path string) bool {
+func isDataPlanePath(path string) bool {
 	parts := splitPath(path)
-	return len(parts) > 0 && strings.EqualFold(parts[0], "blob")
+	if len(parts) == 0 {
+		return false
+	}
+	return strings.EqualFold(parts[0], "blob") || strings.EqualFold(parts[0], "table")
 }
 
 // ----- response writer wrapper -----

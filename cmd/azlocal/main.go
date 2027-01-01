@@ -2250,12 +2250,11 @@ func handleTable(args []string) {
 	case "create":
 		account := requireFlag(args, "account")
 		name := requireFlag(args, "name")
-		// Table create uses POST on the data plane
-		doPost("/table/"+account+"/"+name, nil)
+		doPost("/table/"+account+"/Tables", map[string]string{"TableName": name})
 	case "delete":
 		account := requireFlag(args, "account")
 		name := requireFlag(args, "name")
-		doDelete("/table/" + account + "/" + name)
+		doDelete("/table/" + account + "/Tables('" + url.PathEscape(strings.ReplaceAll(name, "'", "''")) + "')")
 	case "entity":
 		handleTableEntity(args[1:])
 	default:
@@ -2272,23 +2271,22 @@ func handleTableEntity(args []string) {
 	table := requireFlag(args, "table")
 	pk := requireFlag(args, "partition-key")
 	rk := requireFlag(args, "row-key")
-	base := "/table/" + account + "/" + table + "/" + pk + "/" + rk
+	escPK := url.PathEscape(strings.ReplaceAll(pk, "'", "''"))
+	escRK := url.PathEscape(strings.ReplaceAll(rk, "'", "''"))
+	entityPath := fmt.Sprintf("/table/%s/%s(PartitionKey='%s',RowKey='%s')", account, url.PathEscape(table), escPK, escRK)
 
 	switch args[0] {
 	case "put":
 		data := getFlag(args, "data")
-		var body interface{}
+		body := map[string]interface{}{}
 		if data != "" {
-			json.Unmarshal([]byte(data), &body)
+			_ = json.Unmarshal([]byte(data), &body)
 		}
-		if body == nil {
-			body = map[string]interface{}{}
-		}
-		doPut(base, body)
+		doPut(entityPath, body)
 	case "get":
-		doGet(base)
+		doGet(entityPath)
 	case "delete":
-		doDelete(base)
+		doDelete(entityPath)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown subcommand: table entity %s\n", args[0])
 	}

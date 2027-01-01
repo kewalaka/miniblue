@@ -1,45 +1,39 @@
-# Coding standards
+# Coding Standards
 
-> Mechanical rules belong in CI or linting. This file holds judgement calls only.
+Read before writing code and again at review. Challenge any review that contradicts this guidance.
 
-Read before writing code and again at review.
+## "The best part is no part"
 
-## The best part is no part
+- Push back on requirements that do not earn their complexity.
+- Before you build, can you subtract?  Delete speculative and unused code pathways.
+- Re-use existing codebase primitives.
+- Make the smallest change that solves the problem.
 
-- Does it need to exist? Push back on requirements.
-- Prefer deletion. Remove dead code, redundant validators, and speculative options first, then build.
-- Use components already in this codebase instead of rebuilding them.
-- YAGNI ("You Aren't Gonna Need It"): do not build features or add functionality until they are needed.
-- When evolving a system, remove complexity first, then build. Default to subtraction.
+## Strategic Coding & Hygiene
 
-## Strategic coding
+- Prioritise the long-term health of the system.  Fix workarounds, do not build on them.
+- No backward compatibility by default (e.g. legacy shims or dual-path code), unless *explicitly* requested by a human.
+- Any content for humans (docs, UI) must be free of AI filler (use the `/unslop` skill).
 
-- Prioritise long-term system design, maintainability, and low complexity.
+## Architecture
 
-## Writing for humans
+- Design deep modules that hide substantial complexity behind a small interface, placed at a clean, natural seam.
+- Core domain logic must not depend on outward details (e.g. frameworks or I/O), push these side effects to the edge.
+- Document the data shape and invariants with the human before writing logic.
 
-- Any part of the UI, docs, or system that a human interacts with must follow unslop rules.
+## Idempotency & State
 
-## Laziness protocol
+- Derive every step from current state not from assumptions about a prior run.
+- Any artifact left behind (e.g. locks, partial writes) must be detectable as stale by the next run, regardless of where a crash occurred.
 
-- Minimise the diff. Make the smallest change that solves the problem. Fewer lines beat boilerplate.
+## Verification
 
-## Make operations idempotent
+- Reproduce bugs with a failing test before fixing them.
+- Prove it works by inspecting real outputs. Distrust self-reports.
+- When a bug or bad pattern slips through, make a test or lint rule so it cannot recur.
+- Do not suppress errors, and ensure error messages describe the failure state rather than the expectation.
 
-- Derive each step from the state that exists, not from what the previous run meant to do. Read the current state, compare it to the goal, and apply only the difference.
-- Anything a run leaves behind (a lock, a temporary file, a half-written record, a claimed job) must be recognisable as stale by the next run, using evidence that holds wherever the previous run could have stopped. Write to a temporary path and rename it into place.
-- The test: what happens if this runs twice? What if the previous run crashed at any point? If the answer depends on what was left behind, add a reconciliation step.
+## CI & Pull requests
 
-## Data
-
-- Get the data shape right before writing logic.
-- Document the data model and agree on it with the human before implementation.
-
-## Prove it works
-
-- Verify every output by checking the real thing directly: run the feature, read the actual value, inspect the diff. Proxies (file mtimes, self-reports, cached output, "it compiles") do not count.
-- Script the check when you can. A deterministic script that reruns the comparison beats a one-time look.
-
-## Deep modules
-
-- Design **deep modules**: put substantial behaviour behind a small interface, placed at a clean seam, testable through that interface. Use this language and these principles when designing or restructuring code. The aim is simpler call sites, locality for maintainers, and testability for everyone.
+- Mechanical rules should be enforced by CI.
+- Use brief Conventional Commits & PR titles (e.g. `feat:`, `feat!:`, `fix:`, `docs:`, `test:`, `chore:`, etc.).

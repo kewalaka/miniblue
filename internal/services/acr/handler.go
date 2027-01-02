@@ -2,6 +2,9 @@ package acr
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -123,25 +126,41 @@ func buildRegistryResponse(sub, rg, name string, input map[string]interface{}) m
 	}
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[acr] failed to write JSON response: %v", err)
+	}
+}
+
 func (h *Handler) CreateOrUpdateRegistry(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "registryName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Could not parse request body.")
+		return
+	}
 
 	reg := buildRegistryResponse(sub, rg, name, input)
 	k := h.registryKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, reg)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, reg); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(reg)
+	writeJSON(w, reg)
 }
 
 func (h *Handler) GetRegistry(w http.ResponseWriter, r *http.Request) {
@@ -149,19 +168,28 @@ func (h *Handler) GetRegistry(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "registryName")
 
-	v, ok := h.store.Get(h.registryKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.registryKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerRegistry/registries", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) DeleteRegistry(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "registryName")
-	if !h.store.Delete(h.registryKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.registryKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.ContainerRegistry/registries", name)
 		return
 	}
@@ -171,30 +199,43 @@ func (h *Handler) DeleteRegistry(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListRegistries(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("acr:registry:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	kvs, err := h.store.Scan("acr:registry:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListManifests(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{"manifests": []interface{}{}})
+	writeJSON(w, map[string]interface{}{"manifests": []interface{}{}})
 }
 
 func (h *Handler) GetManifest(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"tag":    chi.URLParam(r, "reference"),
 		"digest": "sha256:abc123",
 	})
 }
 
 func (h *Handler) ListTags(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"name": chi.URLParam(r, "repository"),
 		"tags": []string{},
 	})
 }
 
 func (h *Handler) ListReplications(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": []interface{}{}})
+	writeJSON(w, map[string]interface{}{"value": []interface{}{}})
 }
 
 func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) {
@@ -204,7 +245,7 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		writeJSON(w, map[string]interface{}{
 			"error": map[string]interface{}{
 				"code":    "InvalidRequestBody",
 				"message": "Could not parse request body.",
@@ -219,10 +260,14 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 	reason := ""
 	message := ""
 
-	items := h.store.ListByPrefix("acr:registry:" + sub + ":")
-	for _, item := range items {
-		reg, err := store.Decode[Registry](item)
-		if err != nil {
+	kvs, err := h.store.Scan("acr:registry:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	for _, kv := range kvs {
+		var reg Registry
+		if err := json.Unmarshal(kv.Value, &reg); err != nil {
 			azerr.Write(w, err)
 			return
 		}
@@ -241,5 +286,5 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 		resp["reason"] = reason
 		resp["message"] = message
 	}
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }

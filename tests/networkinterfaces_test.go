@@ -3,7 +3,7 @@ package tests
 import "testing"
 
 func TestNetworkInterfaceLifecycleAndReferences(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-09-01"
@@ -111,7 +111,7 @@ func TestNetworkInterfaceLifecycleAndReferences(t *testing.T) {
 }
 
 func TestNetworkInterfacePatchAndSubscriptionList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-09-01"

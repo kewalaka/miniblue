@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -60,7 +62,7 @@ func newTestEngine(t *testing.T, st *store.Store) *Engine {
 func newHandler(t *testing.T) http.Handler {
 	t.Helper()
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	return newTestEngine(t, store.New()).Middleware(next)
+	return newTestEngine(t, openTestStore(t)).Middleware(next)
 }
 
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -367,7 +369,7 @@ func TestEngineProvisioned(t *testing.T) {
 		APIVersions: []string{"2024-01-01"},
 		Scopes:      ScopeSubscription,
 	})
-	e := NewEngine(reg, NewStore(store.New()))
+	e := NewEngine(reg, NewStore(openTestStore(t)))
 
 	// Provisioned type without properties gets properties.provisioningState="Succeeded".
 	svcPath := subScope + "/providers/Microsoft.Test/services/s1"
@@ -553,7 +555,7 @@ func TestEnginePatchMerge(t *testing.T) {
 			},
 		},
 	})
-	e := NewEngine(reg, NewStore(store.New()))
+	e := NewEngine(reg, NewStore(openTestStore(t)))
 	path := subScope + "/providers/Microsoft.Test/merges/m1"
 
 	// Missing resource returns 404.
@@ -627,7 +629,7 @@ func TestEnginePatchMerge(t *testing.T) {
 }
 
 func TestEnginePatchNoneDirectDo(t *testing.T) {
-	e := newTestEngine(t, store.New())
+	e := newTestEngine(t, openTestStore(t))
 	id, err := ParseID(subScope + "/providers/Microsoft.Test/gadgets/g1")
 	if err != nil {
 		t.Fatal(err)
@@ -687,7 +689,7 @@ func TestRegistryRejectsBadRegistrations(t *testing.T) {
 }
 
 func TestEngineResolveAndDo(t *testing.T) {
-	e := newTestEngine(t, store.New())
+	e := newTestEngine(t, openTestStore(t))
 	q := url.Values{"api-version": {"2024-01-01"}}
 	itemPath := subScope + "/providers/Microsoft.Test/widgets/w1"
 	collPath := subScope + "/providers/Microsoft.Test/widgets"
@@ -732,7 +734,7 @@ func TestEngineResolveAndDo(t *testing.T) {
 }
 
 func TestEngineServeHTTP(t *testing.T) {
-	e := newTestEngine(t, store.New())
+	e := newTestEngine(t, openTestStore(t))
 	want(t, do(e, http.MethodGet, "/health", ""), http.StatusNotFound)
 	path := subScope + "/providers/Microsoft.Test/widgets/w1"
 	want(t, do(e, http.MethodPut, path+apiV, `{}`), http.StatusCreated)
@@ -789,7 +791,7 @@ func TestEngineHooksUnderLockWithCurrent(t *testing.T) {
 			},
 		},
 	})
-	engine = NewEngine(reg, NewStore(store.New()))
+	engine = NewEngine(reg, NewStore(openTestStore(t)))
 	path := subScope + "/providers/Microsoft.Test/items/i1"
 
 	w := do(engine, http.MethodPut, path+apiV, `{"properties":{"immutable":"v1"}}`)
@@ -858,10 +860,13 @@ func TestEngineIfNoneMatch(t *testing.T) {
 }
 
 func TestEngineStoreErrorsReturn500(t *testing.T) {
-	boom := errors.New("db down")
-	fb := &failingBackend{MemoryBackend: store.NewMemoryBackend(), getErr: boom}
-	e := newTestEngine(t, store.NewWithBackend(fb))
+	corrupt := openTestStore(t)
 	path := subScope + "/providers/Microsoft.Test/widgets/w1"
+	id := mustID(t, path)
+	if err := corrupt.Put("arm:r:"+id.Key(), 123); err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEngine(t, corrupt)
 
 	for _, tc := range []struct {
 		name, method, url, body string
@@ -869,6 +874,7 @@ func TestEngineStoreErrorsReturn500(t *testing.T) {
 		{"get", http.MethodGet, path + apiV, ""},
 		{"put", http.MethodPut, path + apiV, `{}`},
 		{"patch", http.MethodPatch, path + apiV, `{"tags":{}}`},
+		{"list", http.MethodGet, subScope + "/providers/Microsoft.Test/widgets" + apiV, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := do(e, tc.method, tc.url, tc.body)
@@ -879,12 +885,20 @@ func TestEngineStoreErrorsReturn500(t *testing.T) {
 		})
 	}
 
-	fb = &failingBackend{MemoryBackend: store.NewMemoryBackend(), scanErr: boom}
-	e = newTestEngine(t, store.NewWithBackend(fb))
-	want(t, do(e, http.MethodGet, subScope+"/providers/Microsoft.Test/widgets"+apiV, ""), http.StatusInternalServerError)
-
-	fb = &failingBackend{MemoryBackend: store.NewMemoryBackend(), deleteErr: boom}
-	e = newTestEngine(t, store.NewWithBackend(fb))
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses read-only directory permissions")
+	}
+	dir := t.TempDir()
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	ro, err := store.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = newTestEngine(t, ro)
+	want(t, do(e, http.MethodPut, path+apiV, `{}`), http.StatusCreated)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
 	want(t, do(e, http.MethodDelete, path+apiV, ""), http.StatusInternalServerError)
 }
 
@@ -897,7 +911,7 @@ func TestEngineSubscriptionWideList(t *testing.T) {
 		Children:    []Type{{Name: "parts"}},
 	})
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	h := NewEngine(reg, NewStore(store.New())).Middleware(next)
+	h := NewEngine(reg, NewStore(openTestStore(t))).Middleware(next)
 
 	const otherSub = "/subscriptions/00000000-0000-4000-8000-000000000002"
 	for _, p := range []string{
@@ -939,7 +953,7 @@ func TestEngineDeleteAlwaysRemovesExtensions(t *testing.T) {
 		APIVersions: []string{"2024-01-01"},
 		Scopes:      ScopeResource,
 	})
-	e := NewEngine(reg, NewStore(store.New()))
+	e := NewEngine(reg, NewStore(openTestStore(t)))
 	leaf := subScope + "/resourceGroups/rg1/providers/Microsoft.Test/leaves/l1"
 	lock := leaf + "/providers/Microsoft.Test/locks/k1"
 
@@ -959,7 +973,7 @@ func TestEngineWithScopeExists(t *testing.T) {
 	})
 	existingRGs := map[string]bool{"rg-ok": true}
 	var checked []string
-	e := NewEngine(reg, NewStore(store.New()), WithScopeExists(func(_ context.Context, scope ID) (bool, error) {
+	e := NewEngine(reg, NewStore(openTestStore(t)), WithScopeExists(func(_ context.Context, scope ID) (bool, error) {
 		checked = append(checked, scope.String())
 		if scope.Name() == "rg-err" {
 			return false, boom

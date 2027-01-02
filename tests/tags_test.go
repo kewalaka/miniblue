@@ -5,7 +5,7 @@ import (
 )
 
 func TestVNetTagsPreserved(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	av := "?api-version=2023-09-01"
@@ -44,7 +44,7 @@ func TestVNetTagsPreserved(t *testing.T) {
 }
 
 func TestNSGTagsPreserved(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -64,7 +64,7 @@ func TestNSGTagsPreserved(t *testing.T) {
 }
 
 func TestPublicIPTagsPreserved(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -84,7 +84,7 @@ func TestPublicIPTagsPreserved(t *testing.T) {
 }
 
 func TestLoadBalancerTagsPreserved(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -104,7 +104,7 @@ func TestLoadBalancerTagsPreserved(t *testing.T) {
 }
 
 func TestAppGatewayTagsPreserved(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"
@@ -124,7 +124,7 @@ func TestAppGatewayTagsPreserved(t *testing.T) {
 }
 
 func TestDNSZoneTagsPreserved(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/dnsZones"
 	av := "?api-version=2023-09-01"
@@ -147,7 +147,7 @@ func TestDNSZoneTagsPreserved(t *testing.T) {
 }
 
 func TestEmptyTagsReturnsEmptyMap(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	av := "?api-version=2023-09-01"

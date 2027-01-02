@@ -3,6 +3,7 @@ package blob
 import (
 	"crypto/md5"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -221,13 +222,17 @@ type containerPropsXML struct {
 func (h *Handler) listContainersXML(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	prefix := "blob:container:" + account + ":"
-	items := h.store.ListByPrefix(prefix)
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
 
 	var names []string
 	seen := map[string]bool{}
-	for _, v := range items {
-		c, err := store.Decode[Container](v)
-		if err != nil {
+	for _, kv := range kvs {
+		var c Container
+		if err := json.Unmarshal(kv.Value, &c); err != nil {
 			writeBlobInternalError(w, err)
 			return
 		}
@@ -324,7 +329,7 @@ func (h *Handler) CreateContainer(w http.ResponseWriter, r *http.Request) {
 		Name:       container,
 		Properties: props,
 	}
-	if err := h.store.Set(ck, c); err != nil {
+	if err := h.store.Put(ck, c); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -393,11 +398,11 @@ func (h *Handler) DeleteContainer(w http.ResponseWriter, r *http.Request) {
 		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
 		return
 	}
-	if _, err := h.store.RemoveByPrefix("blob:blob:" + account + ":" + container + ":"); err != nil {
+	if _, err := h.store.RemovePrefix("blob:blob:" + account + ":" + container + ":"); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
-	if _, err := h.store.RemoveByPrefix("blob:block:" + account + ":" + container + ":"); err != nil {
+	if _, err := h.store.RemovePrefix("blob:block:" + account + ":" + container + ":"); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -449,12 +454,21 @@ type blobPropsXML struct {
 func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	container := chi.URLParam(r, "containerName")
-	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+	_, exists, err := h.store.Lookup(h.containerKey(account, container))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !exists {
 		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
 		return
 	}
 	prefix := "blob:blob:" + account + ":" + container + ":"
-	items := h.store.ListByPrefix(prefix)
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
 
 	q := r.URL.Query()
 	reqPrefix := q.Get("prefix")
@@ -467,10 +481,10 @@ func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	blobs := make([]Blob, 0, len(items))
-	for _, v := range items {
-		b, err := store.Decode[Blob](v)
-		if err != nil {
+	blobs := make([]Blob, 0, len(kvs))
+	for _, kv := range kvs {
+		var b Blob
+		if err := json.Unmarshal(kv.Value, &b); err != nil {
 			writeBlobInternalError(w, err)
 			return
 		}
@@ -606,7 +620,12 @@ func (h *Handler) UploadBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+	_, exists, err := h.store.Lookup(h.containerKey(account, container))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !exists {
 		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
 		return
 	}
@@ -682,7 +701,7 @@ func (h *Handler) writeBlobObject(w http.ResponseWriter, r *http.Request, accoun
 			b.Properties[lower] = vals[0]
 		}
 	}
-	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+	if err := h.store.Put(h.blobKey(account, container, blobName), b); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -697,7 +716,12 @@ func (h *Handler) writeBlobObject(w http.ResponseWriter, r *http.Request, accoun
 }
 
 func (h *Handler) stageBlock(w http.ResponseWriter, r *http.Request, account, container, blobName string) {
-	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+	_, exists, err := h.store.Lookup(h.containerKey(account, container))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !exists {
 		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
 		return
 	}
@@ -712,7 +736,7 @@ func (h *Handler) stageBlock(w http.ResponseWriter, r *http.Request, account, co
 		return
 	}
 	sum := md5.Sum(data)
-	if err := h.store.Set(h.blobBlockPrefix(account, container, blobName)+blockID, base64.StdEncoding.EncodeToString(data)); err != nil {
+	if err := h.store.Put(h.blobBlockPrefix(account, container, blobName)+blockID, base64.StdEncoding.EncodeToString(data)); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -735,7 +759,12 @@ type blockListXML struct {
 }
 
 func (h *Handler) commitBlockList(w http.ResponseWriter, r *http.Request, account, container, blobName string) {
-	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+	_, exists, err := h.store.Lookup(h.containerKey(account, container))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !exists {
 		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
 		return
 	}
@@ -772,7 +801,7 @@ func (h *Handler) commitBlockList(w http.ResponseWriter, r *http.Request, accoun
 		}
 		assembled = append(assembled, chunk...)
 	}
-	if _, err := h.store.RemoveByPrefix(prefix); err != nil {
+	if _, err := h.store.RemovePrefix(prefix); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -837,7 +866,7 @@ func (h *Handler) copyBlob(w http.ResponseWriter, r *http.Request, account, cont
 		Properties: props,
 		Content:    append([]byte(nil), src.Content...),
 	}
-	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+	if err := h.store.Put(h.blobKey(account, container, blobName), b); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -886,7 +915,7 @@ func (h *Handler) setBlobMetadata(w http.ResponseWriter, r *http.Request, accoun
 	now := time.Now()
 	b.Properties["lastModified"] = now.UTC().Format(time.RFC1123)
 	b.Properties["etag"] = fmt.Sprintf("\"0x%X\"", now.UnixNano())
-	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+	if err := h.store.Put(h.blobKey(account, container, blobName), b); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}
@@ -935,7 +964,7 @@ func (h *Handler) setBlobProperties(w http.ResponseWriter, r *http.Request, acco
 	now := time.Now()
 	b.Properties["lastModified"] = now.UTC().Format(time.RFC1123)
 	b.Properties["etag"] = fmt.Sprintf("\"0x%X\"", now.UnixNano())
-	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+	if err := h.store.Put(h.blobKey(account, container, blobName), b); err != nil {
 		writeBlobInternalError(w, err)
 		return
 	}

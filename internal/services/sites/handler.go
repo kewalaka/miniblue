@@ -2,6 +2,9 @@ package sites
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -51,6 +54,37 @@ func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
 }
 
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("sites write response: %v", err)
+	}
+}
+
+func (h *Handler) scanItems(prefix string) ([]any, error) {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(entries))
+	for _, kv := range entries {
+		var item any
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
 func (h *Handler) Register(r chi.Router) {
 	r.Route("/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Web/sites", func(r chi.Router) {
 		r.Get("/", h.List)
@@ -63,11 +97,11 @@ func (h *Handler) Register(r chi.Router) {
 
 			r.Route("/basicPublishingCredentialsPolicies", func(r chi.Router) {
 				r.Get("/", h.GetBasicPublishingCredentialsPolicies)
-				r.Route("/ftp", func (r chi.Router) {
+				r.Route("/ftp", func(r chi.Router) {
 					r.Get("/", h.GetFtpAllowed)
 					r.Put("/", h.UpdateFtpAllowed)
 				})
-				r.Route("/scm", func (r chi.Router) {
+				r.Route("/scm", func(r chi.Router) {
 					r.Get("/", h.GetScmAllowed)
 					r.Put("/", h.UpdateScmAllowed)
 				})
@@ -143,21 +177,24 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	site := h.buildSiteResponse(sub, rg, name, input)
 	kRG := h.siteResourceGroupKey(sub, rg, name)
-	kSub := h.siteSubscriptionKey(sub,name)
-	_, exists := h.store.Get(kRG)
-	h.store.Set(kRG, site)
-	h.store.Set(kSub, site)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusOK)
+	kSub := h.siteSubscriptionKey(sub, name)
+	if err := h.store.Put(kRG, site); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(site)
+	if err := h.store.Put(kSub, site); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, site)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -165,12 +202,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +219,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	if !h.store.Delete(h.siteResourceGroupKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
@@ -188,10 +234,18 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	funcItems := h.store.ListByPrefix("func:" + sub + ":" + rg + ":")
-	webappItems := h.store.ListByPrefix("webapp:" + sub + ":" + rg + ":")
+	funcItems, err := h.scanItems("func:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	webappItems, err := h.scanItems("webapp:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	allItems := append(funcItems, webappItems...)
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": allItems})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": allItems})
 }
 
 func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) {
@@ -200,8 +254,7 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 		Type string `json:"type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
 			"error": map[string]interface{}{
 				"code":    "InvalidRequestBody",
 				"message": "Could not parse request body.",
@@ -217,8 +270,12 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 
 	switch input.Type {
 	case "Microsoft.Web/sites":
-		site, _ := h.store.Get("func:" + sub + ":" + input.Name)
-		if site != nil {
+		_, exists, err := h.store.Lookup("func:" + sub + ":" + input.Name)
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		if exists {
 			nameAvailable = false
 			reason = "AlreadyExists"
 			message = "The site " + input.Name + " is already in use."
@@ -234,7 +291,7 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 		resp["reason"] = reason
 		resp["message"] = message
 	}
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) basicPublishingCredentialsPoliciesKey(sub, rg, site string) string {
@@ -246,13 +303,21 @@ func (h *Handler) GetBasicPublishingCredentialsPolicies(w http.ResponseWriter, r
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
-	if !ok {
+	_, siteExists, err := h.store.Lookup(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !siteExists {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
 
-	policies, ok := h.store.Get(h.basicPublishingCredentialsPoliciesKey(sub, rg, name))
+	policies, ok, err := store.GetAs[any](h.store, h.basicPublishingCredentialsPoliciesKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		policies = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/basicPublishingCredentialsPolicies",
@@ -270,8 +335,7 @@ func (h *Handler) GetBasicPublishingCredentialsPolicies(w http.ResponseWriter, r
 		}
 	}
 
-	json.NewEncoder(w).Encode(policies)
-	_ = v
+	writeJSON(w, http.StatusOK, policies)
 }
 
 func (h *Handler) UpdateBasicPublishingCredentialsPolicies(w http.ResponseWriter, r *http.Request) {
@@ -279,14 +343,21 @@ func (h *Handler) UpdateBasicPublishingCredentialsPolicies(w http.ResponseWriter
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
-	if !ok {
+	_, siteExists, err := h.store.Lookup(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !siteExists {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -308,11 +379,12 @@ func (h *Handler) UpdateBasicPublishingCredentialsPolicies(w http.ResponseWriter
 		"properties": props,
 	}
 
-	h.store.Set(h.basicPublishingCredentialsPoliciesKey(sub, rg, name), policies)
+	if err := h.store.Put(h.basicPublishingCredentialsPoliciesKey(sub, rg, name), policies); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(policies)
-	_ = v
+	writeJSON(w, http.StatusOK, policies)
 }
 
 func (h *Handler) scmAllowedKey(sub, rg, site string) string {
@@ -324,13 +396,21 @@ func (h *Handler) GetScmAllowed(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
-	if !ok {
+	_, siteExists, err := h.store.Lookup(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !siteExists {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
 
-	scmAllowed, ok := h.store.Get(h.scmAllowedKey(sub, rg, name))
+	scmAllowed, ok, err := store.GetAs[any](h.store, h.scmAllowedKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		scmAllowed = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/basicPublishingCredentialsPolicies/scm",
@@ -343,8 +423,7 @@ func (h *Handler) GetScmAllowed(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(scmAllowed)
-	_ = v
+	writeJSON(w, http.StatusOK, scmAllowed)
 }
 
 func (h *Handler) UpdateScmAllowed(w http.ResponseWriter, r *http.Request) {
@@ -352,14 +431,21 @@ func (h *Handler) UpdateScmAllowed(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
-	if !ok {
+	_, siteExists, err := h.store.Lookup(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !siteExists {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -376,11 +462,12 @@ func (h *Handler) UpdateScmAllowed(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.scmAllowedKey(sub, rg, name), scmAllowed)
+	if err := h.store.Put(h.scmAllowedKey(sub, rg, name), scmAllowed); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(scmAllowed)
-	_ = v
+	writeJSON(w, http.StatusOK, scmAllowed)
 }
 
 func (h *Handler) ftpAllowedKey(sub, rg, site string) string {
@@ -392,13 +479,21 @@ func (h *Handler) GetFtpAllowed(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
-	if !ok {
+	_, siteExists, err := h.store.Lookup(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !siteExists {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
 
-	ftpAllowed, ok := h.store.Get(h.ftpAllowedKey(sub, rg, name))
+	ftpAllowed, ok, err := store.GetAs[any](h.store, h.ftpAllowedKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		ftpAllowed = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/basicPublishingCredentialsPolicies/ftp",
@@ -411,8 +506,7 @@ func (h *Handler) GetFtpAllowed(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(ftpAllowed)
-	_ = v
+	writeJSON(w, http.StatusOK, ftpAllowed)
 }
 
 func (h *Handler) UpdateFtpAllowed(w http.ResponseWriter, r *http.Request) {
@@ -420,14 +514,21 @@ func (h *Handler) UpdateFtpAllowed(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteResourceGroupKey(sub, rg, name))
-	if !ok {
+	_, siteExists, err := h.store.Lookup(h.siteResourceGroupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !siteExists {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -444,9 +545,10 @@ func (h *Handler) UpdateFtpAllowed(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.ftpAllowedKey(sub, rg, name), ftpAllowed)
+	if err := h.store.Put(h.ftpAllowedKey(sub, rg, name), ftpAllowed); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(ftpAllowed)
-	_ = v
+	writeJSON(w, http.StatusOK, ftpAllowed)
 }

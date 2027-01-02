@@ -38,7 +38,7 @@ func buildClusterResponse(sub, rg, name string, input map[string]interface{}) ma
 	identity, _ := input["identity"].(map[string]interface{})
 	if identity == nil {
 		identity = map[string]interface{}{
-			"type": "SystemAssigned",
+			"type":        "SystemAssigned",
 			"principalId": "00000000-0000-0000-0000-000000000003",
 			"tenantId":    "00000000-0000-0000-0000-000000000001",
 		}
@@ -67,19 +67,19 @@ func buildClusterResponse(sub, rg, name string, input map[string]interface{}) ma
 		"location": location,
 		"identity": identity,
 		"properties": map[string]interface{}{
-			"provisioningState":       "Succeeded",
-			"powerState":              map[string]interface{}{"code": "Running"},
-			"kubernetesVersion":       kubeVersion,
+			"provisioningState":        "Succeeded",
+			"powerState":               map[string]interface{}{"code": "Running"},
+			"kubernetesVersion":        kubeVersion,
 			"currentKubernetesVersion": kubeVersion,
-			"dnsPrefix":               dnsPrefix,
-			"fqdn":                    dnsPrefix + ".hcp." + location + ".azmk8s.io",
-			"agentPoolProfiles":       agentPools,
-			"servicePrincipalProfile": servicePrincipal,
-			"networkProfile":          networkProfile,
-			"nodeResourceGroup":       "MC_" + rg + "_" + name + "_" + location,
-			"enableRBAC":              true,
-			"maxAgentPools":           10,
-			"createdAt":               time.Now().UTC().Format(time.RFC3339),
+			"dnsPrefix":                dnsPrefix,
+			"fqdn":                     dnsPrefix + ".hcp." + location + ".azmk8s.io",
+			"agentPoolProfiles":        agentPools,
+			"servicePrincipalProfile":  servicePrincipal,
+			"networkProfile":           networkProfile,
+			"nodeResourceGroup":        "MC_" + rg + "_" + name + "_" + location,
+			"enableRBAC":               true,
+			"maxAgentPools":            10,
+			"createdAt":                time.Now().UTC().Format(time.RFC3339),
 		},
 	}
 	if tags != nil {
@@ -95,16 +95,16 @@ func normalizeAgentPools(raw interface{}, clusterName string) []interface{} {
 	if len(pools) == 0 {
 		return []interface{}{
 			map[string]interface{}{
-				"name":              "default",
-				"count":             1,
-				"vmSize":            "Standard_DS2_v2",
-				"osType":            "Linux",
-				"osDiskSizeGB":      30,
-				"mode":              "System",
+				"name":                "default",
+				"count":               1,
+				"vmSize":              "Standard_DS2_v2",
+				"osType":              "Linux",
+				"osDiskSizeGB":        30,
+				"mode":                "System",
 				"orchestratorVersion": "1.30.0",
-				"provisioningState": "Succeeded",
-				"powerState":        map[string]interface{}{"code": "Running"},
-				"type":              "VirtualMachineScaleSets",
+				"provisioningState":   "Succeeded",
+				"powerState":          map[string]interface{}{"code": "Running"},
+				"type":                "VirtualMachineScaleSets",
 			},
 		}
 	}

@@ -10,7 +10,7 @@ import (
 // backend's state-write path where the lock metadata must survive the body
 // overwrite.
 func TestPutBlobPersistsMetadataHeaders(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 

@@ -3,7 +3,7 @@ package tests
 import "testing"
 
 func TestKeyVaultPutValidatesNameAndResourceGroup(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	const sub = "00000000-0000-0000-0000-000000000000"

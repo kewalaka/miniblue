@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -15,9 +16,16 @@ func TestReferencesDoNotMutateStoredResources(t *testing.T) {
 	nicID := "/subscriptions/sub1/resourceGroups/rg2/providers/Microsoft.Network/networkInterfaces/nic1"
 	dataDiskID := diskARMID("sub1", "rg2", "data1")
 
-	s := store.New()
-	s.Set(nicRec, map[string]interface{}{"id": nicID, "properties": map[string]interface{}{}})
-	s.Set(diskRec, map[string]interface{}{"id": dataDiskID, "properties": map[string]interface{}{"diskState": "Unattached"}})
+	s, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(nicRec, map[string]interface{}{"id": nicID, "properties": map[string]interface{}{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(diskRec, map[string]interface{}{"id": dataDiskID, "properties": map[string]interface{}{"diskState": "Unattached"}}); err != nil {
+		t.Fatal(err)
+	}
 	rec := map[string]interface{}{
 		"id": vmID,
 		"properties": map[string]interface{}{
@@ -28,25 +36,30 @@ func TestReferencesDoNotMutateStoredResources(t *testing.T) {
 
 	stored := func(key string) map[string]interface{} {
 		t.Helper()
-		v, ok := s.Get(key)
+		v, ok, err := store.GetAs[map[string]interface{}](s, key)
+		if err != nil {
+			t.Fatalf("GetAs(%q): %v", key, err)
+		}
 		if !ok {
 			t.Fatalf("%s missing from the store", key)
 		}
-		return asMap(v)
+		return v
 	}
 
 	for _, step := range []struct {
 		name         string
-		run          func()
+		run          func() error
 		wantAttached bool
 	}{
-		{"setReferences", func() { setReferences(s, "sub1", rec) }, true},
-		{"clearReferences", func() { clearReferences(s, "sub1", rec) }, false},
+		{"setReferences", func() error { return setReferences(s, "sub1", rec) }, true},
+		{"clearReferences", func() error { return clearReferences(s, "sub1", rec) }, false},
 	} {
 		nicBefore, diskBefore := stored(nicRec), stored(diskRec)
 		nicSnapshot, diskSnapshot := recursiveCopy(nicBefore), recursiveCopy(diskBefore)
 
-		step.run()
+		if err := step.run(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
 
 		if !reflect.DeepEqual(nicBefore, nicSnapshot) || !reflect.DeepEqual(diskBefore, diskSnapshot) {
 			t.Fatalf("%s mutated a stored resource in place", step.name)

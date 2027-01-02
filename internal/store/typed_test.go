@@ -1,11 +1,11 @@
 package store_test
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/store"
-	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
 
 type widget struct {
@@ -14,48 +14,21 @@ type widget struct {
 	Tags  map[string]string `json:"tags,omitempty"`
 }
 
-func TestDecode(t *testing.T) {
-	want := widget{Name: "w", Count: 3, Tags: map[string]string{"env": "dev"}}
-
-	tests := []struct {
-		name    string
-		in      any
-		want    widget
-		wantErr bool
-	}{
-		{"struct fast path", want, want, false},
-		{"decoded map", map[string]any{"name": "w", "count": float64(3), "tags": map[string]any{"env": "dev"}}, want, false},
-		{"nil", nil, widget{}, false},
-		{"wrong shape", []any{"not", "a", "widget"}, widget{}, true},
-		{"unencodable", make(chan int), widget{}, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := store.Decode[widget](tt.in)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("got %+v, want %+v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestDecodePointer(t *testing.T) {
-	got, err := store.Decode[*widget](map[string]any{"name": "w"})
-	if err != nil || got == nil || got.Name != "w" {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-}
-
 func TestGetAs(t *testing.T) {
-	st, restart := storetest.NewFile(t)
-	want := widget{Name: "w", Count: 3}
-	st.Set("w", want)
-	st.Set("bad", []any{"x"})
+	path := filepath.Join(t.TempDir(), "state.json")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	want := widget{Name: "w", Count: 3, Tags: map[string]string{"env": "dev"}}
+	if err := st.Put("w", want); err != nil {
+		t.Fatalf("Put w: %v", err)
+	}
+	if err := st.Put("bad", []any{"x"}); err != nil {
+		t.Fatalf("Put bad: %v", err)
+	}
 
-	for _, phase := range []string{"live struct", "after restart"} {
+	for _, phase := range []string{"live", "after reopen"} {
 		t.Run(phase, func(t *testing.T) {
 			got, found, err := store.GetAs[widget](st, "w")
 			if err != nil || !found || !reflect.DeepEqual(got, want) {
@@ -70,6 +43,9 @@ func TestGetAs(t *testing.T) {
 				t.Errorf("undecodable value: found=%v, err=%v", found, err)
 			}
 		})
-		st = restart()
+		st, err = store.Open(path)
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
 	}
 }

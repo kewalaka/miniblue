@@ -149,8 +149,18 @@ func (h *Handler) dockerInspectState(groupName string) string {
 // dockerRemove stops and removes the container.
 func (h *Handler) dockerRemove(groupName string) {
 	name := containerName(groupName)
-	_ = exec.Command("docker", "stop", name).Run()
-	_ = exec.Command("docker", "rm", name).Run()
+	if out, err := exec.Command("docker", "stop", name).CombinedOutput(); err != nil && !strings.Contains(string(out), "No such container") {
+		log.Printf("[aci] docker stop %s: %v – %s", name, err, strings.TrimSpace(string(out)))
+	}
+	if out, err := exec.Command("docker", "rm", name).CombinedOutput(); err != nil && !strings.Contains(string(out), "No such container") {
+		log.Printf("[aci] docker rm %s: %v – %s", name, err, strings.TrimSpace(string(out)))
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[aci] failed to write JSON response: %v", err)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -201,15 +211,22 @@ func (h *Handler) CreateOrUpdateContainerGroup(w http.ResponseWriter, r *http.Re
 
 	resp := h.buildResponse(sub, rg, name, input, state, containerID)
 	key := h.groupKey(sub, rg, name)
-	_, exists := h.store.Get(key)
-	h.store.Set(key, resp)
+	_, exists, err := h.store.Lookup(key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(key, resp); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }
 
 func (h *Handler) GetContainerGroup(w http.ResponseWriter, r *http.Request) {
@@ -217,13 +234,15 @@ func (h *Handler) GetContainerGroup(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "containerGroupName")
 
-	v, ok := h.store.Get(h.groupKey(sub, rg, name))
+	resp, ok, err := store.GetAs[map[string]interface{}](h.store, h.groupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerInstance/containerGroups", name)
 		return
 	}
-
-	resp, _ := v.(map[string]interface{})
 
 	// If Docker is available, refresh the state from the real container.
 	if h.dockerAvail && resp != nil {
@@ -231,7 +250,7 @@ func (h *Handler) GetContainerGroup(w http.ResponseWriter, r *http.Request) {
 		h.patchState(resp, state)
 	}
 
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }
 
 func (h *Handler) DeleteContainerGroup(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +258,12 @@ func (h *Handler) DeleteContainerGroup(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "containerGroupName")
 
-	if !h.store.Delete(h.groupKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.groupKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.ContainerInstance/containerGroups", name)
 		return
 	}
@@ -254,8 +278,21 @@ func (h *Handler) DeleteContainerGroup(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListContainerGroups(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("aci:containergroup:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	kvs, err := h.store.Scan("aci:containergroup:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 // ---------------------------------------------------------------------------

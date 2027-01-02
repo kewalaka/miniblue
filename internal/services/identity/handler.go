@@ -4,7 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"maps"
 	"net/http"
 	"strings"
@@ -70,21 +73,33 @@ func (h *Handler) CreateOrUpdateIdentity(w http.ResponseWriter, r *http.Request)
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "identityName")
 
-	if !h.store.Exists("rg:" + sub + ":" + rg) {
+	_, rgExists, err := h.store.Lookup("rg:" + sub + ":" + rg)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !rgExists {
 		azerr.WriteError(w, http.StatusNotFound, "ResourceGroupNotFound",
 			"Resource group '"+rg+"' could not be found.")
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 	location, _ := input["location"].(string)
 	if location == "" {
 		location = "eastus"
 	}
 
 	key := identityKey(sub, rg, name)
-	_, exists := h.store.Get(key)
+	_, exists, err := h.store.Lookup(key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	// Deterministic IDs keep principalId/clientId stable across updates and
 	// across emulator resets, so role assignments in Terraform state don't drift.
@@ -104,14 +119,16 @@ func (h *Handler) CreateOrUpdateIdentity(w http.ResponseWriter, r *http.Request)
 	if tags, ok := input["tags"].(map[string]interface{}); ok {
 		rec["tags"] = tags
 	}
-	h.store.Set(key, rec)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(key, rec); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(rec)
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, rec)
 }
 
 func identityARMID(sub, rg, name string) string {
@@ -129,8 +146,11 @@ func (h *Handler) UpdateIdentity(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "identityName")
 
 	key := identityKey(sub, rg, name)
-	v, ok := h.store.Get(key)
-	rec, _ := v.(map[string]interface{})
+	rec, ok, err := store.GetAs[map[string]interface{}](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok || rec == nil {
 		azerr.NotFound(w, "Microsoft.ManagedIdentity/userAssignedIdentities", name)
 		return
@@ -145,9 +165,12 @@ func (h *Handler) UpdateIdentity(w http.ResponseWriter, r *http.Request) {
 		// Readers hold the stored map unlocked: publish a copy, never mutate it.
 		rec = maps.Clone(rec)
 		rec["tags"] = tags
-		h.store.Set(key, rec)
+		if err := h.store.Put(key, rec); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
-	json.NewEncoder(w).Encode(rec)
+	writeJSON(w, http.StatusOK, rec)
 }
 
 func (h *Handler) GetIdentity(w http.ResponseWriter, r *http.Request) {
@@ -155,19 +178,36 @@ func (h *Handler) GetIdentity(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "identityName")
 
-	v, ok := h.store.Get(identityKey(sub, rg, name))
+	rec, ok, err := store.GetAs[map[string]interface{}](h.store, identityKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ManagedIdentity/userAssignedIdentities", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, rec)
 }
 
 func (h *Handler) ListIdentities(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("msi:identity:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	kvs, err := h.store.Scan("msi:identity:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	items := make([]map[string]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) DeleteIdentity(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +215,12 @@ func (h *Handler) DeleteIdentity(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "identityName")
 
-	if !h.store.Delete(identityKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(identityKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.ManagedIdentity/userAssignedIdentities", name)
 		return
 	}
@@ -192,8 +237,7 @@ func (h *Handler) DeleteIdentity(w http.ResponseWriter, r *http.Request) {
 // expect from a managed-identity endpoint), as opposed to ARM's envelope.
 func oauthError(w http.ResponseWriter, status int, code, description string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{
+	writeJSON(w, status, map[string]string{
 		"error":             code,
 		"error_description": description,
 	})
@@ -229,25 +273,31 @@ func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) {
 			Resource:    resource,
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(resp)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
 	// VM-attested flow: resolve the VM via its per-VM secret, select among
 	// its assigned identities, and issue a token naming both.
-	idx, ok := h.store.Get("vmidsecret:" + secret)
+	idxRec, ok, err := store.GetAs[map[string]interface{}](h.store, "vmidsecret:"+secret)
+	if err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "An internal error occurred.")
+		return
+	}
 	if !ok {
 		oauthError(w, http.StatusUnauthorized, "invalid_client", "The identity header does not match any virtual machine.")
 		return
 	}
-	idxRec, _ := idx.(map[string]interface{})
 	vmStoreKey, _ := idxRec["vmKey"].(string)
-	vmVal, ok := h.store.Get(vmStoreKey)
+	vmRec, ok, err := store.GetAs[map[string]interface{}](h.store, vmStoreKey)
+	if err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "An internal error occurred.")
+		return
+	}
 	if !ok {
 		oauthError(w, http.StatusUnauthorized, "invalid_client", "The virtual machine for this identity header no longer exists.")
 		return
 	}
-	vmRec, _ := vmVal.(map[string]interface{})
 	vmID, _ := vmRec["id"].(string)
 
 	identityBlock, _ := vmRec["identity"].(map[string]interface{})
@@ -299,7 +349,16 @@ func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) {
 
 	// The identity must still exist: assignments can dangle after deletion.
 	idKey, err := identityKeyFromARMID(armID)
-	if err != nil || !h.store.Exists(idKey) {
+	if err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_request", "The managed identity '"+armID+"' no longer exists.")
+		return
+	}
+	_, idExists, err := h.store.Lookup(idKey)
+	if err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "An internal error occurred.")
+		return
+	}
+	if !idExists {
 		oauthError(w, http.StatusBadRequest, "invalid_request", "The managed identity '"+armID+"' no longer exists.")
 		return
 	}
@@ -323,15 +382,18 @@ func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) {
 		Exp:        exp.Unix(),
 	})
 
-	h.store.Set("msi:token:"+tokenHash(accessToken), map[string]interface{}{
+	if err := h.store.Put("msi:token:"+tokenHash(accessToken), map[string]interface{}{
 		"identityId": armID,
 		"vmId":       vmID,
 		"clientId":   clientID,
 		"expiresOn":  exp.UTC().Format(time.RFC3339),
-	})
+	}); err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "An internal error occurred.")
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(TokenResponse{
+	writeJSON(w, http.StatusOK, TokenResponse{
 		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   86400,
@@ -369,21 +431,29 @@ func (h *Handler) Introspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	v, ok := h.store.Get("msi:token:" + tokenHash(input.Token))
-	if !ok {
-		json.NewEncoder(w).Encode(map[string]interface{}{"active": false})
+	rec, ok, err := store.GetAs[map[string]interface{}](h.store, "msi:token:"+tokenHash(input.Token))
+	if err != nil {
+		azerr.Write(w, err)
 		return
 	}
-	rec, _ := v.(map[string]interface{})
+	if !ok {
+		w.Header().Set("Content-Type", "application/json")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+		return
+	}
 	if expStr, _ := rec["expiresOn"].(string); expStr != "" {
 		if exp, err := time.Parse(time.RFC3339, expStr); err == nil && time.Now().After(exp) {
-			h.store.Delete("msi:token:" + tokenHash(input.Token))
-			json.NewEncoder(w).Encode(map[string]interface{}{"active": false})
+			if _, err := h.store.Remove("msi:token:" + tokenHash(input.Token)); err != nil {
+				azerr.Write(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
 			return
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	w.Header().Set("Content-Type", "application/json")
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"active":     true,
 		"identityId": rec["identityId"],
 		"vmId":       rec["vmId"],
@@ -407,5 +477,20 @@ func (h *Handler) GetInstanceMetadata(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(metadata)
+	writeJSON(w, http.StatusOK, metadata)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("identity: write response: %v", err)
+	}
 }

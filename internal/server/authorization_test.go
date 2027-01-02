@@ -3,14 +3,24 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
+func newTestServer(t *testing.T) *Server {
+	t.Helper()
+	srv, err := New(Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return srv
+}
+
 // A blob whose name merely contains the RBAC provider segment is data-plane
 // content, not an authorization request.
 func TestBlobNameContainingAuthorizationSegmentIsNotRBAC(t *testing.T) {
-	h := New().Handler()
+	h := newTestServer(t).Handler()
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
@@ -31,7 +41,7 @@ func TestBlobNameContainingAuthorizationSegmentIsNotRBAC(t *testing.T) {
 }
 
 func TestStorageScopeRoleDefinitionsWithPreviewAPIVersion(t *testing.T) {
-	srv := New()
+	srv := newTestServer(t)
 	path := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/acct1/providers/Microsoft.Authorization/roleDefinitions?api-version=2022-05-01-preview"
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	w := httptest.NewRecorder()

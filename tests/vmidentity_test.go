@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -151,7 +152,10 @@ const (
 
 func tokenTestServer(t *testing.T, assignments map[string]interface{}) (*httptest.Server, *store.Store) {
 	t.Helper()
-	s := store.New()
+	s, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	vmRec := map[string]interface{}{
 		"id":   tokVMID,
@@ -164,8 +168,12 @@ func tokenTestServer(t *testing.T, assignments map[string]interface{}) (*httptes
 			"userAssignedIdentities": assignments,
 		}
 	}
-	s.Set("vm:"+tokSub+":"+tokRG+":web", vmRec)
-	s.Set("vmidsecret:"+tokSecret, map[string]interface{}{"vmKey": "vm:" + tokSub + ":" + tokRG + ":web"})
+	if err := s.Put("vm:"+tokSub+":"+tokRG+":web", vmRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("vmidsecret:"+tokSecret, map[string]interface{}{"vmKey": "vm:" + tokSub + ":" + tokRG + ":web"}); err != nil {
+		t.Fatal(err)
+	}
 
 	r := chi.NewRouter()
 	identity.NewHandler(s).Register(r)
@@ -174,17 +182,20 @@ func tokenTestServer(t *testing.T, assignments map[string]interface{}) (*httptes
 	return ts, s
 }
 
-func seedIdentity(s *store.Store, name, principalID, clientID string) string {
+func seedIdentity(t *testing.T, s *store.Store, name, principalID, clientID string) string {
+	t.Helper()
 	armID := "/subscriptions/" + tokSub + "/resourceGroups/" + tokRG +
 		"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/" + name
-	s.Set("msi:identity:"+tokSub+":"+tokRG+":"+name, map[string]interface{}{
+	if err := s.Put("msi:identity:"+tokSub+":"+tokRG+":"+name, map[string]interface{}{
 		"id":   armID,
 		"name": name,
 		"properties": map[string]interface{}{
 			"principalId": principalID,
 			"clientId":    clientID,
 		},
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return armID
 }
 
@@ -228,7 +239,7 @@ func TestTokenSingleIdentity(t *testing.T) {
 	ts, st := tokenTestServer(t, map[string]interface{}{
 		armID: map[string]interface{}{"principalId": "principal-1", "clientId": "client-1"},
 	})
-	seedIdentity(st, "app-id", "principal-1", "client-1")
+	seedIdentity(t, st, "app-id", "principal-1", "client-1")
 
 	m, status := requestToken(t, ts, tokSecret, "resource=https://vault.local/")
 	if status != 200 {
@@ -287,8 +298,8 @@ func TestTokenMultipleIdentitiesSelector(t *testing.T) {
 		armA: map[string]interface{}{"principalId": "pa", "clientId": "ca"},
 		armB: map[string]interface{}{"principalId": "pb", "clientId": "cb"},
 	})
-	seedIdentity(st, "id-a", "pa", "ca")
-	seedIdentity(st, "id-b", "pb", "cb")
+	seedIdentity(t, st, "id-a", "pa", "ca")
+	seedIdentity(t, st, "id-b", "pb", "cb")
 
 	// No selector with two identities → 400.
 	m, status := requestToken(t, ts, tokSecret, "")

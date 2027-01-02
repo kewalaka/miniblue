@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -19,6 +20,13 @@ type Handler struct {
 
 func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[auth] failed to write JSON response: %v", err)
+	}
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -83,8 +91,7 @@ func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 		"client_info":    "eyJ1aWQiOiJsb2NhbC1henVyZS11c2VyIiwidXRpZCI6IiJ9",
 		"tenant_id":      tenantId,
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }
 
 func (h *Handler) OpenIDConfig(w http.ResponseWriter, r *http.Request) {
@@ -121,8 +128,7 @@ func (h *Handler) writeOpenIDConfig(w http.ResponseWriter, r *http.Request, tena
 		"claims_supported":                      []string{"sub", "iss", "aud", "exp", "iat", "name", "email", "oid", "tid"},
 		"grant_types_supported":                 []string{"authorization_code", "client_credentials", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"},
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(config)
+	writeJSON(w, config)
 }
 
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +142,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, redirectURI+sep+"code=miniblue-mock-code&state="+state, http.StatusFound)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"code": "miniblue-mock-code"})
+	writeJSON(w, map[string]string{"code": "miniblue-mock-code"})
 }
 
 func (h *Handler) DiscoveryInstance(w http.ResponseWriter, r *http.Request) {
@@ -150,8 +155,7 @@ func (h *Handler) DiscoveryInstance(w http.ResponseWriter, r *http.Request) {
 	if tlsPort == "" {
 		tlsPort = "4567"
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"tenant_discovery_endpoint": base + "/common/.well-known/openid-configuration",
 		"metadata": []map[string]interface{}{
 			{

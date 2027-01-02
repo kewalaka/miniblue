@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kewalaka/miniblue/internal/server"
 	"github.com/kewalaka/miniblue/internal/storageauth"
 )
 
@@ -58,7 +59,7 @@ func decodeODataErrorCode(t *testing.T, resp *http.Response) string {
 }
 
 func TestTableLegacyRoutesRejected(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/table/myaccount"
 
@@ -89,7 +90,7 @@ func TestTableLegacyRoutesRejected(t *testing.T) {
 }
 
 func TestTableODataTableManagement(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/table/devstoreaccount1"
 
@@ -148,7 +149,7 @@ func TestTableODataTableManagement(t *testing.T) {
 }
 
 func TestTableODataEntityCRUDAndETags(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/table/devstoreaccount1"
 
@@ -272,7 +273,7 @@ func TestTableODataEntityCRUDAndETags(t *testing.T) {
 }
 
 func TestTableODataQueryFilterSelectTopPagination(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/table/devstoreaccount1"
 
@@ -334,7 +335,7 @@ func TestTableODataQueryFilterSelectTopPagination(t *testing.T) {
 }
 
 func TestTableSharedKeyAuthParity(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acct := "tblsecureacct"
 	_ = doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
@@ -371,9 +372,8 @@ func TestTableSharedKeyAuthParity(t *testing.T) {
 		expectStatus(t, r, 200)
 	}
 
-	// MINIBLUE_DISABLE_SHAREDKEY_AUTH=1 read at server construction bypasses verification.
-	t.Setenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH", "1")
-	tsBypass := setupServer()
+	// DisableSharedKeyAuth configured at server construction bypasses verification.
+	tsBypass := setupServerWithConfig(t, server.Config{DisableSharedKeyAuth: true})
 	defer tsBypass.Close()
 	_ = doRequest(t, "PUT", blobARMBase(tsBypass)+"/"+acct, `{}`).Body.Close()
 	resp = doTableRequest(t, "GET", tsBypass.URL+"/table/"+acct+"/Tables", "", nil)

@@ -45,6 +45,7 @@ jobs:
         run: |
           echo "LOCAL_AZURE_CERT_DIR=$RUNNER_TEMP/miniblue-certs" >> "$GITHUB_ENV"
           export LOCAL_AZURE_CERT_DIR="$RUNNER_TEMP/miniblue-certs"
+          export MINIBLUE_STATE_FILE="$RUNNER_TEMP/miniblue-state.json"
           nohup ./miniblue > "$RUNNER_TEMP/miniblue.log" 2>&1 &
           for _ in $(seq 60); do
             if curl -sf --cacert "$LOCAL_AZURE_CERT_DIR/cert.pem" https://localhost:4567/health > /dev/null 2>&1; then

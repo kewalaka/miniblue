@@ -1,9 +1,11 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -86,7 +88,9 @@ func dockerInspectExit(name string) (code int, errMsg string, ok bool) {
 		return 0, "", false
 	}
 	parts := strings.SplitN(strings.TrimSpace(string(out)), "|", 2)
-	code, _ = strconv.Atoi(parts[0])
+	if c, err := strconv.Atoi(parts[0]); err == nil {
+		code = c
+	}
 	if len(parts) > 1 {
 		errMsg = parts[1]
 	}
@@ -178,17 +182,30 @@ func dockerLogsFollow(name string, tail int) (io.ReadCloser, func(), error) {
 	cmd.Stdout = pw
 	cmd.Stderr = pw
 	if err := cmd.Start(); err != nil {
-		pw.Close()
-		pr.Close()
+		if closeErr := pw.Close(); closeErr != nil {
+			log.Printf("[vm] close log pipe writer: %v", closeErr)
+		}
+		if closeErr := pr.Close(); closeErr != nil {
+			log.Printf("[vm] close log pipe reader: %v", closeErr)
+		}
 		return nil, nil, err
 	}
 	go func() {
-		cmd.Wait()
-		pw.Close()
+		if waitErr := cmd.Wait(); waitErr != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(waitErr, &exitErr) {
+				log.Printf("[vm] docker logs wait: %v", waitErr)
+			}
+		}
+		if closeErr := pw.Close(); closeErr != nil {
+			log.Printf("[vm] close log pipe writer: %v", closeErr)
+		}
 	}()
 	stop := func() {
 		if cmd.Process != nil {
-			cmd.Process.Kill()
+			if killErr := cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+				log.Printf("[vm] kill docker logs process: %v", killErr)
+			}
 		}
 	}
 	return pr, stop, nil

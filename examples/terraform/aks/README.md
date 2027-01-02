@@ -55,7 +55,7 @@ miniblue removes the k3s container backing each AKS resource on every normal exi
 | `terraform destroy` / `azlocal aks delete` / direct `DELETE` on the cluster | container removed immediately |
 | Resource group cascade delete | every cluster's container in that RG removed |
 | miniblue `SIGTERM` / `SIGINT` / `docker stop` | every running k3s container torn down before miniblue exits |
-| miniblue `SIGKILL` / OOM / host crash | containers persist; the next miniblue start with `AKS_BACKEND=k3s` removes any orphaned containers, or keeps them if `PERSISTENCE=1` shows a stored cluster still owns them |
+| miniblue `SIGKILL` / OOM / host crash | containers persist; the next miniblue start with `AKS_BACKEND=k3s` removes any orphaned containers, or keeps them if `MINIBLUE_STATE_FILE` shows a stored cluster still owns them |
 
 To remove leftover containers manually:
 

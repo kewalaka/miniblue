@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,13 +14,22 @@ import (
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func TestDeleteRunsCleanersInOrder(t *testing.T) {
 	var calls []string
 	record := func(name string) Cleaner {
 		return func(sub, rg string) { calls = append(calls, name+":"+sub+":"+rg) }
 	}
 	r := chi.NewRouter()
-	NewHandler(store.New(), nil, record("a"), record("b")).Register(r)
+	NewHandler(openTestStore(t), nil, record("a"), record("b")).Register(r)
 
 	put := httptest.NewRequest(http.MethodPut, "/subscriptions/sub1/resourcegroups/rg1", strings.NewReader(`{"location":"eastus"}`))
 	r.ServeHTTP(httptest.NewRecorder(), put)
@@ -39,7 +49,7 @@ func TestDeleteRunsCleanersInOrder(t *testing.T) {
 }
 
 func TestDeleteRunsEngineDeleteScopeAheadOfCleaners(t *testing.T) {
-	st := store.New()
+	st := openTestStore(t)
 	reg := arm.NewRegistry()
 	reg.Register(arm.Type{
 		Name:        "Microsoft.Test/widgets",
@@ -93,7 +103,7 @@ func TestDeleteRunsEngineDeleteScopeAheadOfCleaners(t *testing.T) {
 func TestDeleteMissingGroupSkipsCleaners(t *testing.T) {
 	called := false
 	r := chi.NewRouter()
-	NewHandler(store.New(), nil, func(sub, rg string) { called = true }).Register(r)
+	NewHandler(openTestStore(t), nil, func(sub, rg string) { called = true }).Register(r)
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/subscriptions/sub1/resourcegroups/nope", nil))

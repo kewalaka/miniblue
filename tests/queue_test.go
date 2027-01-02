@@ -5,7 +5,7 @@ import (
 )
 
 func TestStorageQueueConflict(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/queue/myaccount/myqueue"
 
@@ -19,7 +19,7 @@ func TestStorageQueueConflict(t *testing.T) {
 }
 
 func TestStorageQueueMessageLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/queue/myaccount/q1"
 

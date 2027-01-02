@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/kewalaka/miniblue/internal/arm"
+	"github.com/kewalaka/miniblue/internal/azerr"
 	"github.com/kewalaka/miniblue/internal/services/aci"
 	"github.com/kewalaka/miniblue/internal/services/acr"
 	"github.com/kewalaka/miniblue/internal/services/aks"
@@ -52,9 +52,20 @@ import (
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
+// Config holds explicit runtime settings parsed at startup.
+type Config struct {
+	Port                 string
+	TLSPort              string
+	StatePath            string
+	CertDir              string
+	LogLevel             string
+	DisableSharedKeyAuth bool
+}
+
 type Server struct {
 	router     *chi.Mux
 	store      *store.Store
+	cfg        Config
 	armTypes   *arm.Registry
 	armEngine  *arm.Engine
 	services   []string
@@ -62,17 +73,22 @@ type Server struct {
 	routeTrie  *routeTrie
 }
 
-// New builds a server on an in-memory store.
-func New() *Server {
-	return NewWithStore(store.New())
+// New opens the file-backed store at cfg.StatePath (verifying SchemaVersion)
+// and builds a configured Server.
+func New(cfg Config) (*Server, error) {
+	st, err := store.Open(cfg.StatePath)
+	if err != nil {
+		return nil, err
+	}
+	return NewWithStore(st, cfg), nil
 }
 
-// NewWithStore builds a server on the given store. Use store.Open to get a
-// store whose schema stamp has been checked.
-func NewWithStore(st *store.Store) *Server {
+// NewWithStore builds a Server on an already-opened Store.
+func NewWithStore(st *store.Store, cfg Config) *Server {
 	s := &Server{
 		router: chi.NewRouter(),
 		store:  st,
+		cfg:    cfg,
 	}
 	s.setupMiddleware()
 	s.setupRoutes()
@@ -95,14 +111,14 @@ func (s *Server) Handler() http.Handler {
 	return CaseInsensitiveARM(s.routeTrie)(s.router)
 }
 
+// Store returns the server's underlying file-backed store.
+func (s *Server) Store() *store.Store {
+	return s.store
+}
+
 // ARMRegistry returns the registry of resource types served by the ARM engine.
 func (s *Server) ARMRegistry() *arm.Registry {
 	return s.armTypes
-}
-
-// SaveState persists the store to disk if file-based persistence is active.
-func (s *Server) SaveState() error {
-	return s.store.Save()
 }
 
 // Shutdown lets services release external resources (Docker containers,
@@ -114,15 +130,9 @@ func (s *Server) Shutdown(ctx context.Context) {
 	}
 }
 
-// StartAutoSave starts periodic background saves for file-based persistence.
-// Returns a stop function that must be called on shutdown.
-func (s *Server) StartAutoSave(interval time.Duration) func() {
-	return s.store.StartAutoSave(interval)
-}
-
 func (s *Server) setupMiddleware() {
 	s.router.Use(CORS)
-	s.router.Use(StructuredLogger)
+	s.router.Use(StructuredLoggerWithLevel(s.cfg.LogLevel))
 	s.router.Use(safeRecover)
 	s.router.Use(middleware.RequestID)
 	s.router.Use(AzureHeaders)
@@ -151,81 +161,29 @@ func safeRecover(next http.Handler) http.Handler {
 	})
 }
 
-// serviceEnabled checks if a service should be registered based on the SERVICES env var.
-// If SERVICES is empty, all services are enabled. Otherwise only listed ones are.
-func serviceEnabled(name string, allowed map[string]bool) bool {
-	if allowed == nil {
-		return true // no filter, enable all
-	}
-	return allowed[name]
-}
-
-// parseServicesFilter reads the SERVICES env var and returns a set of enabled service names.
-// Returns nil if SERVICES is empty (meaning all services are enabled).
-func parseServicesFilter() map[string]bool {
-	env := os.Getenv("SERVICES")
-	if env == "" {
-		return nil
-	}
-	parts := strings.Split(env, ",")
-	allowed := make(map[string]bool, len(parts))
-	for _, p := range parts {
-		name := strings.TrimSpace(p)
-		if name != "" {
-			allowed[name] = true
-		}
-	}
-	if len(allowed) > 0 {
-		names := make([]string, 0, len(allowed))
-		for k := range allowed {
-			names = append(names, k)
-		}
-		log.Printf("SERVICES filter active: %v", names)
-	}
-	return allowed
-}
-
-func parseDisableSharedKeyAuth() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH"))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Server) setupRoutes() {
-	allowed := parseServicesFilter()
-	disableSharedKeyAuth := parseDisableSharedKeyAuth()
+	disableSharedKeyAuth := s.cfg.DisableSharedKeyAuth
 
 	// The ARM engine serves only the types registered here and passes every
 	// other path on. It must come before the authorization middleware, which
 	// 404s Microsoft.Authorization paths it does not know.
 	s.armTypes = arm.NewRegistry()
-	if serviceEnabled("policy", allowed) {
-		policy.Register(s.armTypes)
-	}
+	policy.Register(s.armTypes)
 	s.armEngine = arm.NewEngine(s.armTypes, arm.NewStore(s.store), arm.WithScopeExists(s.scopeExists))
 	s.router.Use(s.armEngine.Middleware)
 
-	var authorizationHandler *authorization.Handler
-	if serviceEnabled("authorization", allowed) {
-		authorizationHandler = authorization.NewHandler(s.store)
-		s.router.Use(authorizationHandler.Middleware)
-	}
+	authorizationHandler := authorization.NewHandler(s.store)
+	s.router.Use(authorizationHandler.Middleware)
 
 	s.router.Get("/health", s.healthHandler)
 	s.router.Get("/metrics", s.metricsHandler)
 	s.router.Post("/_miniblue/reset", s.resetHandler)
 
-	// Cloud metadata + auth (always registered -- core infrastructure)
+	// Cloud metadata + auth + subscriptions
 	metadata.NewHandler(s.store).Register(s.router)
 	auth.NewHandler(s.store).Register(s.router)
-
-	// Subscriptions + tenants (always registered -- core infrastructure)
 	subscriptions.NewHandler(s.store).Register(s.router)
 
-	// Azure services (filterable via SERVICES env var)
 	type namedService struct {
 		name     string
 		register func()
@@ -275,30 +233,15 @@ func (s *Server) setupRoutes() {
 			deployments.NewHandler(s.store, deployments.NewRouterDispatcher(dispatch)).Register(s.router)
 		}},
 		{"vm", func() { vm.NewHandler(s.store).Register(s.router) }},
+		{"storageaccounts", func() { storageaccounts.NewHandler(s.store).Register(s.router) }},
 	}
-	// Always include core infrastructure in service list
 	s.services = []string{"subscriptions", "tenants"}
 	for _, svc := range services {
-		if serviceEnabled(svc.name, allowed) {
-			svc.register()
-			s.services = append(s.services, svc.name)
-		}
+		svc.register()
+		s.services = append(s.services, svc.name)
 	}
-	// ARM storage accounts (and nested blob container resources). Registered with blob for
-	// backward compatibility when SERVICES=blob; also available via SERVICES=storageaccounts.
-	if serviceEnabled("blob", allowed) || serviceEnabled("storageaccounts", allowed) {
-		storageaccounts.NewHandler(s.store).Register(s.router)
-		if allowed == nil || serviceEnabled("storageaccounts", allowed) {
-			s.services = append(s.services, "storageaccounts")
-		}
-	}
-	if serviceEnabled("authorization", allowed) {
-		authorizationHandler.Register(s.router)
-		s.services = append(s.services, "authorization")
-	}
-	if serviceEnabled("policy", allowed) {
-		s.services = append(s.services, "policy")
-	}
+	authorizationHandler.Register(s.router)
+	s.services = append(s.services, "authorization", "policy")
 }
 
 // scopeExists checks whether an ARM scope exists before the engine creates or
@@ -371,7 +314,7 @@ func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
 		"total_requests": m.TotalRequests.Load(),
 		"total_errors":   m.TotalErrors.Load(),
 		"error_rate":     fmt.Sprintf("%.2f%%", errorRate(m)),
-		"store_backend":  storeBackendName(s.store),
+		"store_backend":  "file",
 	})
 }
 
@@ -383,18 +326,11 @@ func errorRate(m *Metrics) float64 {
 	return float64(m.TotalErrors.Load()) / float64(total) * 100
 }
 
-func storeBackendName(st *store.Store) string {
-	if os.Getenv("PERSISTENCE") == "1" {
-		return "file"
-	}
-	if os.Getenv("DATABASE_URL") != "" {
-		return "postgres"
-	}
-	return "memory"
-}
-
 func (s *Server) resetHandler(w http.ResponseWriter, r *http.Request) {
-	s.store.Reset()
+	if err := s.store.Clear(); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	// Status and headers are already committed.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -108,10 +109,20 @@ func (s *spyT) runSafe(fn func(testRunner)) {
 	fn(s)
 }
 
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 // buildTestHandler wires an arm.Engine + resourcegroups handler + x-ms-request-id
 // header middleware, matching the full server contract for synthetic types.
-func buildTestHandler(reg *arm.Registry) http.Handler {
-	st := store.New()
+func buildTestHandler(t *testing.T, reg *arm.Registry) http.Handler {
+	t.Helper()
+	st := openTestStore(t)
 	scopeExists := func(_ context.Context, scope arm.ID) (bool, error) {
 		if !strings.EqualFold(scope.TypeName(), "Microsoft.Resources/resourceGroups") {
 			return true, nil
@@ -244,7 +255,7 @@ func TestConformanceHappyPathAllFeatures(t *testing.T) {
 		},
 	}
 
-	h := buildTestHandler(reg)
+	h := buildTestHandler(t, reg)
 	Coverage(t, reg, samples)
 	Run(t, h, reg, samples)
 }
@@ -280,7 +291,7 @@ func TestSkipValidation(t *testing.T) {
 		APIVersions: []string{"2024-01-01"},
 		Scopes:      arm.ScopeSubscription,
 	})
-	h := buildTestHandler(reg)
+	h := buildTestHandler(t, reg)
 
 	t.Run("empty reason rejected", func(t *testing.T) {
 		spy := newSpyT()
@@ -333,7 +344,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("missing x-ms-request-id fails ErrorEnvelope", func(t *testing.T) {
 		reg, samples := baseType()
-		eng := arm.NewEngine(reg, arm.NewStore(store.New())) // bare engine without x-ms-request-id
+		eng := arm.NewEngine(reg, arm.NewStore(openTestStore(t))) // bare engine without x-ms-request-id
 		spy := newSpyT()
 		run(spy, eng, reg, samples)
 		if !spy.failed("Microsoft.Test/items/ErrorEnvelope") {
@@ -362,7 +373,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 			Update: map[string]any{"properties": map[string]any{"a": "2"}},
 		}}
 		spy := newSpyT()
-		run(spy, buildTestHandler(reg), reg, samples)
+		run(spy, buildTestHandler(t, reg), reg, samples)
 		if !spy.failed("Microsoft.Test/flaky/DefaultsIdempotent") {
 			t.Fatalf("expected DefaultsIdempotent to fail, failures=%v", spy.allFailures())
 		}
@@ -370,7 +381,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("wrong status on PUT create fails PutCreate", func(t *testing.T) {
 		reg, samples := baseType()
-		base := buildTestHandler(reg)
+		base := buildTestHandler(t, reg)
 		broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := httptest.NewRecorder()
 			base.ServeHTTP(rec, r)
@@ -391,7 +402,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("stale field kept on replace fails PutReplace", func(t *testing.T) {
 		reg, samples := baseType()
-		base := buildTestHandler(reg)
+		base := buildTestHandler(t, reg)
 		broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := httptest.NewRecorder()
 			base.ServeHTTP(rec, r)
@@ -418,7 +429,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("missing provisioningState fails ProvisioningState", func(t *testing.T) {
 		reg, samples := baseType()
-		base := buildTestHandler(reg)
+		base := buildTestHandler(t, reg)
 		broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := httptest.NewRecorder()
 			base.ServeHTTP(rec, r)
@@ -445,7 +456,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("accepting missing api-version fails MissingAPIVersion", func(t *testing.T) {
 		reg, samples := baseType()
-		base := buildTestHandler(reg)
+		base := buildTestHandler(t, reg)
 		broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("api-version") == "" {
 				q := r.URL.Query()
@@ -463,7 +474,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("mangled casing on GET fails UrlCasing", func(t *testing.T) {
 		reg, samples := baseType()
-		base := buildTestHandler(reg)
+		base := buildTestHandler(t, reg)
 		broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := httptest.NewRecorder()
 			base.ServeHTTP(rec, r)
@@ -490,7 +501,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 
 	t.Run("PATCH succeeding on PatchNone fails Patch", func(t *testing.T) {
 		reg, samples := baseType()
-		base := buildTestHandler(reg)
+		base := buildTestHandler(t, reg)
 		broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPatch {
 				w.Header().Set("x-ms-request-id", "test-request-id")
@@ -520,7 +531,7 @@ func TestConformanceCatchesViolations(t *testing.T) {
 			Update: map[string]any{"properties": map[string]any{"a": "2"}},
 		}}
 		// Wire resourcegroups WITHOUT the engine so RG delete does not cascade.
-		st := store.New()
+		st := openTestStore(t)
 		scopeExists := func(_ context.Context, scope arm.ID) (bool, error) {
 			if !strings.EqualFold(scope.TypeName(), "Microsoft.Resources/resourceGroups") {
 				return true, nil

@@ -5,16 +5,28 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func newTestServer(t *testing.T) http.Handler {
 	t.Helper()
-	s := store.New()
-	s.Set("rg:sub1:rg1", map[string]interface{}{"name": "rg1"})
+	s := openTestStore(t)
+	if err := s.Put("rg:sub1:rg1", map[string]interface{}{"name": "rg1"}); err != nil {
+		t.Fatal(err)
+	}
 	r := chi.NewRouter()
 	NewHandler(s).Register(r)
 	return r
@@ -24,7 +36,9 @@ func do(t *testing.T, h http.Handler, method, path string, body interface{}) *ht
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
-		_ = json.NewEncoder(&buf).Encode(body)
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	req.Header.Set("Content-Type", "application/json")
@@ -42,18 +56,22 @@ func decodeMap(t *testing.T, rr *httptest.ResponseRecorder) map[string]interface
 	return got
 }
 
-// Store.Get hands out the stored map and handlers encode it without a lock,
-// so PATCH must publish a new record rather than mutate the one readers hold.
+// Store.GetAs decodes a fresh map and PATCH publishes a new record rather than
+// mutating previously decoded records.
 func TestUpdateIdentityDoesNotMutatePublishedRecord(t *testing.T) {
-	s := store.New()
-	s.Set("rg:sub1:rg1", map[string]interface{}{"name": "rg1"})
+	s := openTestStore(t)
+	if err := s.Put("rg:sub1:rg1", map[string]interface{}{"name": "rg1"}); err != nil {
+		t.Fatal(err)
+	}
 	r := chi.NewRouter()
 	NewHandler(s).Register(r)
 	base := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id1"
 
 	do(t, r, "PUT", base, map[string]interface{}{"location": "eastus", "tags": map[string]interface{}{"env": "test"}})
-	v, _ := s.Get(identityKey("sub1", "rg1", "id1"))
-	published := v.(map[string]interface{})
+	published, ok, err := store.GetAs[map[string]interface{}](s, identityKey("sub1", "rg1", "id1"))
+	if err != nil || !ok {
+		t.Fatalf("GetAs identity: ok=%v err=%v", ok, err)
+	}
 
 	patch := do(t, r, "PATCH", base, map[string]interface{}{"tags": map[string]interface{}{"env": "patched"}})
 	if patch.Code != http.StatusOK {

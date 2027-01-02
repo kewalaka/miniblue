@@ -77,7 +77,7 @@ In real mode, miniblue tracks every k3s container it spawns and cleans them up v
 - **Resource group cascade delete.** Removing the parent resource group removes every k3s container backing a cluster in that resource group.
 - **Graceful miniblue shutdown.** On `SIGTERM`, `SIGINT`, or `docker stop`, miniblue stops and removes all running k3s containers for known clusters before exiting.
 - **Forceful kill.** After `SIGKILL`, an OOM kill, or a host crash, containers keep running. The next miniblue start with `AKS_BACKEND=k3s` removes any orphaned `miniblue-aks-*` containers that no longer match a cluster in the store.
-- **Persistence enabled.** With `PERSISTENCE=1`, miniblue keeps surviving k3s containers whose clusters remain in the persisted store across restarts. Existing kubeconfigs keep working because the host port is stored in the persisted backend handle.
+- **Surviving state.** When the cluster remains in `MINIBLUE_STATE_FILE` across restarts, miniblue keeps the surviving k3s container. Existing kubeconfigs keep working because the host port is stored in the persisted backend handle.
 
 To remove orphaned containers manually:
 

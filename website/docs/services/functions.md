@@ -1,6 +1,6 @@
 # Azure Functions
 
-miniblue emulates Azure Functions via ARM endpoints using the `Microsoft.Web/sites` handler (`internal/services/sites`, registered under `SERVICES=sites`), which it shares with App Service. Sites default to `kind: "functionapp"` when `kind` is omitted. You can create, update, list, and delete sites, deployment slots, site configuration, and App Service plans, but miniblue does not execute functions.
+miniblue emulates Azure Functions via ARM endpoints using the `Microsoft.Web/sites` handler in `internal/services/sites`, which it shares with App Service. Sites default to `kind: "functionapp"` when `kind` is omitted. You can create, update, list, and delete sites, deployment slots, site configuration, and App Service plans, but miniblue does not execute functions.
 
 ## API endpoints
 

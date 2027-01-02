@@ -14,7 +14,7 @@ func cosmosARMBase(ts *httptest.Server) string {
 }
 
 func TestCosmosDBARMAccountCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts) + "/" + cosmosAcct
 
@@ -57,7 +57,7 @@ func TestCosmosDBARMAccountCRUD(t *testing.T) {
 }
 
 func TestCosmosDBARMAccountActions(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts) + "/" + cosmosAcct
 
@@ -90,7 +90,7 @@ func TestCosmosDBARMAccountActions(t *testing.T) {
 }
 
 func TestCosmosDBARMAccountCapabilitiesRoundTrip(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts) + "/" + cosmosAcct
 	body := `{"location":"eastus","kind":"GlobalDocumentDB","properties":{"capabilities":[{"name":"EnableTable"}]}}`
@@ -119,7 +119,7 @@ func TestCosmosDBARMAccountCapabilitiesRoundTrip(t *testing.T) {
 }
 
 func TestCosmosDBARMAccountPlanDriftFieldsRoundTrip(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts) + "/" + cosmosAcct
 	body := `{
@@ -171,7 +171,7 @@ func TestCosmosDBARMAccountPlanDriftFieldsRoundTrip(t *testing.T) {
 }
 
 func TestCosmosDBARMAccountList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts)
 
@@ -190,7 +190,7 @@ func TestCosmosDBARMAccountList(t *testing.T) {
 }
 
 func TestCosmosDBARMAccountNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", cosmosARMBase(ts)+"/nonexistent", "")
 	defer resp.Body.Close()
@@ -198,7 +198,7 @@ func TestCosmosDBARMAccountNotFound(t *testing.T) {
 }
 
 func TestCosmosDBARMAccountDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts) + "/acct-del"
 
@@ -214,7 +214,7 @@ func TestCosmosDBARMAccountDelete(t *testing.T) {
 }
 
 func TestCosmosDBARMSQLDatabaseCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctBase := cosmosARMBase(ts) + "/" + cosmosAcct
 	doRequest(t, "PUT", acctBase, `{}`).Body.Close()
@@ -259,7 +259,7 @@ func TestCosmosDBARMSQLDatabaseCRUD(t *testing.T) {
 }
 
 func TestCosmosDBARMContainerCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctBase := cosmosARMBase(ts) + "/" + cosmosAcct
 	doRequest(t, "PUT", acctBase, `{}`).Body.Close()
@@ -305,7 +305,7 @@ func TestCosmosDBARMContainerCRUD(t *testing.T) {
 }
 
 func TestCosmosDBARMTableCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctBase := cosmosARMBase(ts) + "/" + cosmosAcct
 	doRequest(t, "PUT", acctBase, `{}`).Body.Close()
@@ -359,7 +359,7 @@ func TestCosmosDBARMTableCRUD(t *testing.T) {
 }
 
 func TestCosmosDBARMTableThroughputSettings(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctBase := cosmosARMBase(ts) + "/" + cosmosAcct
 	doRequest(t, "PUT", acctBase, `{}`).Body.Close()
@@ -399,7 +399,7 @@ func TestCosmosDBARMTableThroughputSettings(t *testing.T) {
 }
 
 func TestCosmosDBARMResponseHasID(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := cosmosARMBase(ts) + "/myacct"
 

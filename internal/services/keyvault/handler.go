@@ -2,6 +2,7 @@ package keyvault
 
 import (
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -28,6 +29,37 @@ type Handler struct {
 
 func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("keyvault write response: %v", err)
+	}
+}
+
+func (h *Handler) scanItems(prefix string) ([]any, error) {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(entries))
+	for _, kv := range entries {
+		var item any
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -282,7 +314,12 @@ func (h *Handler) CreateOrUpdateVault(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vaultName")
 
-	if !h.store.Exists("rg:" + sub + ":" + rg) {
+	_, rgExists, err := h.store.Lookup("rg:" + sub + ":" + rg)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !rgExists {
 		// ResourceGroupNotFound is (verify) for Microsoft.KeyVault.
 		azerr.WriteError(w, http.StatusNotFound, "ResourceGroupNotFound",
 			"Resource group '"+rg+"' could not be found.")
@@ -301,17 +338,23 @@ func (h *Handler) CreateOrUpdateVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := h.vaultKey(sub, rg, name)
-	existing, exists := h.store.Get(k)
-	vault := buildVaultResponse(sub, rg, name, input, mapValue(existing))
-	h.store.Set(k, vault)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	vault := buildVaultResponse(sub, rg, name, input, existing)
+	if err := h.store.Put(k, vault); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	setOperationHeaders(w, r, sub, stringValue(vault["location"]))
+	status := http.StatusCreated
 	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+		status = http.StatusOK
 	}
-	json.NewEncoder(w).Encode(vault)
+	writeJSON(w, status, vault)
 }
 
 func (h *Handler) UpdateVault(w http.ResponseWriter, r *http.Request) {
@@ -319,7 +362,11 @@ func (h *Handler) UpdateVault(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vaultName")
 	k := h.vaultKey(sub, rg, name)
-	existing, ok := h.store.Get(k)
+	existing, ok, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/vaults", name)
 		return
@@ -329,21 +376,28 @@ func (h *Handler) UpdateVault(w http.ResponseWriter, r *http.Request) {
 		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
 		return
 	}
-	vault := buildVaultResponse(sub, rg, name, patch, mapValue(existing))
-	h.store.Set(k, vault)
-	json.NewEncoder(w).Encode(vault)
+	vault := buildVaultResponse(sub, rg, name, patch, existing)
+	if err := h.store.Put(k, vault); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, vault)
 }
 
 func (h *Handler) GetVault(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vaultName")
-	v, ok := h.store.Get(h.vaultKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.vaultKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/vaults", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteVault(w http.ResponseWriter, r *http.Request) {
@@ -351,12 +405,15 @@ func (h *Handler) DeleteVault(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vaultName")
 	k := h.vaultKey(sub, rg, name)
-	v, ok := h.store.Get(k)
+	vault, ok, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/vaults", name)
 		return
 	}
-	vault := mapValue(v)
 	props := mapValue(vault["properties"])
 	location := stringValue(vault["location"])
 	if boolValue(props["enableSoftDelete"], true) {
@@ -375,9 +432,15 @@ func (h *Handler) DeleteVault(w http.ResponseWriter, r *http.Request) {
 				"tags":                   vault["tags"],
 			},
 		}
-		h.store.Set(h.deletedVaultKey(sub, location, name), deleted)
+		if err := h.store.Put(h.deletedVaultKey(sub, location, name), deleted); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
-	h.store.Delete(k)
+	if _, err := h.store.Remove(k); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	setOperationHeaders(w, r, sub, location)
 	// The vaults SDK only accepts 200/204 on the initial DELETE response.
 	w.WriteHeader(http.StatusOK)
@@ -386,14 +449,22 @@ func (h *Handler) DeleteVault(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListVaultsByResourceGroup(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix(h.vaultResourceGroupPrefix(sub, rg))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems(h.vaultResourceGroupPrefix(sub, rg))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListVaultsBySubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix(h.vaultSubscriptionPrefix(sub))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems(h.vaultSubscriptionPrefix(sub))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func accessPolicyID(policy map[string]interface{}) string {
@@ -411,7 +482,11 @@ func (h *Handler) UpdateAccessPolicies(w http.ResponseWriter, r *http.Request) {
 	}
 
 	k := h.vaultKey(sub, rg, name)
-	existing, ok := h.store.Get(k)
+	vault, ok, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/vaults", name)
 		return
@@ -422,8 +497,13 @@ func (h *Handler) UpdateAccessPolicies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	incoming := sliceValue(mapValue(input["properties"])["accessPolicies"])
-	vault := mapValue(existing)
+	if vault == nil {
+		vault = map[string]interface{}{}
+	}
 	props := mapValue(vault["properties"])
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	current := sliceValue(props["accessPolicies"])
 	if operation == "replace" {
 		props["accessPolicies"] = incoming
@@ -462,8 +542,11 @@ func (h *Handler) UpdateAccessPolicies(w http.ResponseWriter, r *http.Request) {
 		props["accessPolicies"] = updated
 	}
 	vault["properties"] = props
-	h.store.Set(k, vault)
-	json.NewEncoder(w).Encode(vault)
+	if err := h.store.Put(k, vault); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, vault)
 }
 
 var vaultNamePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]{1,22}[a-zA-Z0-9]$`)
@@ -488,11 +571,21 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 		resp["nameAvailable"] = false
 		resp["reason"] = "AccountNameInvalid"
 		resp["message"] = "The vault name is invalid. " + vaultNameRules
-		json.NewEncoder(w).Encode(resp)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	for _, item := range h.store.ListByPrefix("keyvault:vault:") {
-		if vault := mapValue(item); strings.EqualFold(stringValue(vault["name"]), input.Name) {
+	vaultEntries, err := h.store.Scan("keyvault:vault:")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	for _, kv := range vaultEntries {
+		var vault map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &vault); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		if strings.EqualFold(stringValue(vault["name"]), input.Name) {
 			resp["nameAvailable"] = false
 			resp["reason"] = "AlreadyExists"
 			resp["message"] = "The vault name '" + input.Name + "' is already in use."
@@ -500,8 +593,18 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if resp["nameAvailable"] == true {
-		for _, item := range h.store.ListByPrefix("keyvault:deletedVault:") {
-			if vault := mapValue(item); strings.EqualFold(stringValue(vault["name"]), input.Name) {
+		deletedEntries, err := h.store.Scan("keyvault:deletedVault:")
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		for _, kv := range deletedEntries {
+			var vault map[string]interface{}
+			if err := json.Unmarshal(kv.Value, &vault); err != nil {
+				azerr.Write(w, err)
+				return
+			}
+			if strings.EqualFold(stringValue(vault["name"]), input.Name) {
 				resp["nameAvailable"] = false
 				resp["reason"] = "AlreadyExists"
 				resp["message"] = "The vault name '" + input.Name + "' is currently in a deleted but recoverable state."
@@ -509,30 +612,38 @@ func (h *Handler) CheckNameAvailability(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) GetOperationResult(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{"status": "Succeeded"})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "Succeeded"})
 }
 
 func (h *Handler) ListDeletedVaults(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	location := chi.URLParam(r, "location")
-	items := h.store.ListByPrefix(h.deletedVaultPrefix(sub, location))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems(h.deletedVaultPrefix(sub, location))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) GetDeletedVault(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	location := chi.URLParam(r, "location")
 	name := chi.URLParam(r, "vaultName")
-	v, ok := h.store.Get(h.deletedVaultKey(sub, location, name))
+	v, ok, err := store.GetAs[any](h.store, h.deletedVaultKey(sub, location, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/locations/deletedVaults", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) PurgeDeletedVault(w http.ResponseWriter, r *http.Request) {
@@ -553,7 +664,12 @@ func (h *Handler) purgeDeleted(w http.ResponseWriter, r *http.Request) bool {
 	sub := chi.URLParam(r, "subscriptionId")
 	location := chi.URLParam(r, "location")
 	name := chi.URLParam(r, "vaultName")
-	if !h.store.Delete(h.deletedVaultKey(sub, location, name)) {
+	deleted, err := h.store.Remove(h.deletedVaultKey(sub, location, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return false
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.KeyVault/locations/deletedVaults", name)
 		return false
 	}
@@ -622,10 +738,19 @@ func (h *Handler) SetSecret(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	h.store.Set(h.key(vault, name), secret)
-	h.store.Set(h.versionKey(vault, name, version), secret)
-	h.store.Delete(h.deletedKey(vault, name))
-	json.NewEncoder(w).Encode(secret)
+	if err := h.store.Put(h.key(vault, name), secret); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(h.versionKey(vault, name, version), secret); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if _, err := h.store.Remove(h.deletedKey(vault, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, secret)
 }
 
 func (h *Handler) GetSecret(w http.ResponseWriter, r *http.Request) {
@@ -637,12 +762,16 @@ func (h *Handler) GetSecret(w http.ResponseWriter, r *http.Request) {
 	if version != "" {
 		key = h.versionKey(vault, name, version)
 	}
-	v, ok := h.store.Get(key)
+	v, ok, err := store.GetAs[any](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/vaults/secrets", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
@@ -656,23 +785,32 @@ func (h *Handler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	if found {
 		deleted = deletedSecretResponse(vault, name, &secret)
-		h.store.Set(h.deletedKey(vault, name), deleted)
+		if err := h.store.Put(h.deletedKey(vault, name), deleted); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	} else {
 		deleted = deletedSecretResponse(vault, name, nil)
 	}
-	h.store.Delete(h.key(vault, name))
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(deleted)
+	if _, err := h.store.Remove(h.key(vault, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, deleted)
 }
 
 func (h *Handler) ListSecrets(w http.ResponseWriter, r *http.Request) {
 	vault := requestVaultName(r)
-	items := h.store.ListByPrefix("kv:" + vault + ":")
+	entries, err := h.store.Scan("kv:" + vault + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	// Azure Key Vault list returns metadata only, NOT the secret value
-	redacted := make([]map[string]interface{}, 0, len(items))
-	for _, item := range items {
-		s, err := store.Decode[Secret](item)
-		if err != nil {
+	redacted := make([]map[string]interface{}, 0, len(entries))
+	for _, kv := range entries {
+		var s Secret
+		if err := json.Unmarshal(kv.Value, &s); err != nil {
 			azerr.Write(w, err)
 			return
 		}
@@ -681,23 +819,30 @@ func (h *Handler) ListSecrets(w http.ResponseWriter, r *http.Request) {
 			"attributes": s.Attributes,
 		})
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": redacted})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": redacted})
 }
 
 func (h *Handler) GetDeletedSecret(w http.ResponseWriter, r *http.Request) {
 	vault := requestVaultName(r)
 	name := chi.URLParam(r, "secretName")
-	v, ok := h.store.Get(h.deletedKey(vault, name))
+	v, ok, err := store.GetAs[any](h.store, h.deletedKey(vault, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.KeyVault/vaults/deletedsecrets", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) PurgeDeletedSecret(w http.ResponseWriter, r *http.Request) {
 	vault := requestVaultName(r)
 	name := chi.URLParam(r, "secretName")
-	h.store.Delete(h.deletedKey(vault, name))
+	if _, err := h.store.Remove(h.deletedKey(vault, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

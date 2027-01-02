@@ -7,7 +7,7 @@ import (
 )
 
 func TestSubscriptionsAndTenants(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/subscriptions?api-version=2022-12-01", "")
@@ -29,7 +29,7 @@ func TestSubscriptionsAndTenants(t *testing.T) {
 }
 
 func TestKeyVaultProviderMetadataIncludesVaults(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	const sub = "00000000-0000-0000-0000-000000000000"
@@ -54,7 +54,7 @@ func TestKeyVaultProviderMetadataIncludesVaults(t *testing.T) {
 }
 
 func TestDocumentDBProviderMetadataIncludesCosmosResourceTypes(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	const sub = "00000000-0000-0000-0000-000000000000"
@@ -83,7 +83,7 @@ func TestDocumentDBProviderMetadataIncludesCosmosResourceTypes(t *testing.T) {
 }
 
 func TestManagedIdentityToken(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/metadata/identity/oauth2/token?resource=https://management.azure.com/", "")
@@ -111,7 +111,7 @@ func TestManagedIdentityToken(t *testing.T) {
 }
 
 func TestMetadataEndpoints(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/metadata/endpoints", "")
@@ -123,7 +123,7 @@ func TestMetadataEndpoints(t *testing.T) {
 // cannot parse the account ID. With MINIBLUE_STORAGE_ENDPOINT set they are path-style instead.
 func TestMetadataStorageSuffix(t *testing.T) {
 	suffix := func() interface{} {
-		ts := setupServer()
+		ts := setupServer(t)
 		defer ts.Close()
 		resp := doRequest(t, "GET", ts.URL+"/metadata/endpoints", "")
 		defer resp.Body.Close()

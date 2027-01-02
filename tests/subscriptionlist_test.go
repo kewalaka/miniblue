@@ -5,7 +5,7 @@ import (
 )
 
 func TestListVNetsInSubscription(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	av := "?api-version=2023-09-01"
 	base := ts.URL + "/subscriptions/sub1"
@@ -27,7 +27,7 @@ func TestListVNetsInSubscription(t *testing.T) {
 }
 
 func TestListNSGsInSubscription(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	av := "?api-version=2023-09-01"
 	base := ts.URL + "/subscriptions/sub1"
@@ -49,7 +49,7 @@ func TestListNSGsInSubscription(t *testing.T) {
 }
 
 func TestListPublicIPsInSubscription(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	av := "?api-version=2023-09-01"
 	base := ts.URL + "/subscriptions/sub1"
@@ -71,7 +71,7 @@ func TestListPublicIPsInSubscription(t *testing.T) {
 }
 
 func TestListLoadBalancersInSubscription(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	av := "?api-version=2023-09-01"
 	base := ts.URL + "/subscriptions/sub1"

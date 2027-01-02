@@ -5,7 +5,7 @@ import (
 )
 
 func TestFunctionAppCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Web/sites"
 	av := "?api-version=2023-01-01"

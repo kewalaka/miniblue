@@ -5,7 +5,7 @@ import (
 )
 
 func TestDNSZoneAndRecord(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/dnsZones"
 	av := "?api-version=2023-07-01-preview"
@@ -29,7 +29,7 @@ func TestDNSZoneAndRecord(t *testing.T) {
 }
 
 func TestDNSRecordOnNonexistentZone(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/dnsZones"
 

@@ -11,9 +11,15 @@ import (
 	"github.com/kewalaka/miniblue/internal/server"
 )
 
-func setupMiniblue() *httptest.Server {
-	srv := server.New()
-	return httptest.NewServer(srv.Handler())
+func setupMiniblue(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv, err := server.New(server.Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts
 }
 
 func runAzlocal(ts *httptest.Server, args ...string) (string, string, int) {
@@ -29,7 +35,7 @@ func runAzlocal(ts *httptest.Server, args ...string) (string, string, int) {
 }
 
 func TestStorageAccountCreate(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	output, _, _ := runAzlocal(ts, "storage", "account", "create",
@@ -42,7 +48,7 @@ func TestStorageAccountCreate(t *testing.T) {
 }
 
 func TestStorageAccountCreateWithFlags(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	output, _, _ := runAzlocal(ts, "storage", "account", "create",
@@ -57,7 +63,7 @@ func TestStorageAccountCreateWithFlags(t *testing.T) {
 }
 
 func TestStorageAccountList(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "storage", "account", "create", "--resource-group", "myRG", "--name", "acct1")
@@ -71,7 +77,7 @@ func TestStorageAccountList(t *testing.T) {
 }
 
 func TestStorageAccountShow(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "storage", "account", "create", "--resource-group", "myRG", "--name", "showacct")
@@ -86,7 +92,7 @@ func TestStorageAccountShow(t *testing.T) {
 }
 
 func TestStorageAccountShowNotFound(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	output, _, _ := runAzlocal(ts, "storage", "account", "show",
@@ -99,7 +105,7 @@ func TestStorageAccountShowNotFound(t *testing.T) {
 }
 
 func TestStorageAccountListKeys(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "storage", "account", "create", "--resource-group", "myRG", "--name", "keyacct")
@@ -114,7 +120,7 @@ func TestStorageAccountListKeys(t *testing.T) {
 }
 
 func TestStorageAccountDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "storage", "account", "create", "--resource-group", "myRG", "--name", "deleteacct")
@@ -137,7 +143,7 @@ func TestStorageAccountDelete(t *testing.T) {
 }
 
 func TestStorageAccountMissingResourceGroup(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	_, _, code := runAzlocal(ts, "storage", "account", "create",
@@ -150,7 +156,7 @@ func TestStorageAccountMissingResourceGroup(t *testing.T) {
 
 func TestVMLifecycleCLI(t *testing.T) {
 	t.Setenv("MINIBLUE_DISABLE_DOCKER", "1")
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "group", "create", "--name", "vmRG", "--location", "eastus")
@@ -181,7 +187,7 @@ func TestVMLifecycleCLI(t *testing.T) {
 
 func TestIdentityCLI(t *testing.T) {
 	t.Setenv("MINIBLUE_DISABLE_DOCKER", "1")
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "group", "create", "--name", "idRG", "--location", "eastus")
@@ -206,7 +212,7 @@ func TestIdentityCLI(t *testing.T) {
 }
 
 func TestProviderShowIncludesStorageAccountPreviewAPIVersion(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	output, _, code := runAzlocal(ts, "provider", "show", "--namespace", "Microsoft.Storage")
@@ -219,7 +225,7 @@ func TestProviderShowIncludesStorageAccountPreviewAPIVersion(t *testing.T) {
 }
 
 func TestAppConfigStoreCommands(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	output, _, _ := runAzlocal(ts, "appconfig", "store", "create",
@@ -251,7 +257,7 @@ func TestAppConfigStoreCommands(t *testing.T) {
 }
 
 func TestStorageAccountManagementPolicyCommands(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "storage", "account", "create", "--resource-group", "myRG", "--name", "policyacct")
@@ -295,7 +301,7 @@ func TestStorageAccountManagementPolicyCommands(t *testing.T) {
 }
 
 func TestKeyVaultSecretCommands(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	setOut, _, code := runAzlocal(ts, "keyvault", "secret", "set",
@@ -340,7 +346,7 @@ func TestKeyVaultSecretCommands(t *testing.T) {
 }
 
 func TestIdentityCreateShowUpdateListDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "group", "create", "--name", "myRG", "--location", "eastus")
@@ -392,7 +398,7 @@ func TestIdentityCreateShowUpdateListDelete(t *testing.T) {
 }
 
 func TestRoleDefinitionListAndShow(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	scope := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/webapp-lab-dev-rg/providers/Microsoft.DocumentDB/databaseAccounts/webapp-lab-dev-cosmos"
@@ -419,7 +425,7 @@ func TestRoleDefinitionListAndShow(t *testing.T) {
 }
 
 func TestRoleAssignmentCreateListDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	scope := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/myRG"
@@ -458,7 +464,7 @@ func TestRoleAssignmentCreateListDelete(t *testing.T) {
 }
 
 func TestRoleAssignmentKeyVaultScope(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	scope := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/myRG/providers/Microsoft.KeyVault/vaults/probe-kv-001"
@@ -487,7 +493,7 @@ func TestRoleAssignmentKeyVaultScope(t *testing.T) {
 }
 
 func TestAzlocalExitsNonZeroForARMErrors(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	output, _, code := runAzlocal(ts, "storage", "account", "show",
@@ -502,7 +508,7 @@ func TestAzlocalExitsNonZeroForARMErrors(t *testing.T) {
 }
 
 func TestCosmosDBTableCommands(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	createOut, _, code := runAzlocal(ts, "cosmosdb", "table", "create",
@@ -568,7 +574,7 @@ func TestCosmosDBTableCommands(t *testing.T) {
 
 func TestVMCreateShowListDelete(t *testing.T) {
 	t.Setenv("MINIBLUE_DISABLE_DOCKER", "1")
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "group", "create", "--name", "myRG", "--location", "eastus")
@@ -612,7 +618,7 @@ func TestVMCreateShowListDelete(t *testing.T) {
 
 func TestVMPowerActionsAndInstanceView(t *testing.T) {
 	t.Setenv("MINIBLUE_DISABLE_DOCKER", "1")
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "group", "create", "--name", "myRG", "--location", "eastus")
@@ -638,7 +644,7 @@ func TestVMPowerActionsAndInstanceView(t *testing.T) {
 
 func TestVMExtensionLifecycle(t *testing.T) {
 	t.Setenv("MINIBLUE_DISABLE_DOCKER", "1")
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "group", "create", "--name", "myRG", "--location", "eastus")
@@ -677,7 +683,7 @@ func TestVMExtensionLifecycle(t *testing.T) {
 // --- network vnet subnet ---
 
 func TestNetworkVNetSubnetCreateAndShow(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "network", "vnet", "create",
@@ -702,7 +708,7 @@ func TestNetworkVNetSubnetCreateAndShow(t *testing.T) {
 }
 
 func TestNetworkVNetSubnetList(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "network", "vnet", "create",
@@ -723,7 +729,7 @@ func TestNetworkVNetSubnetList(t *testing.T) {
 }
 
 func TestNetworkVNetSubnetUpdate(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "network", "vnet", "create",
@@ -745,7 +751,7 @@ func TestNetworkVNetSubnetUpdate(t *testing.T) {
 }
 
 func TestNetworkVNetSubnetDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "network", "vnet", "create",
@@ -769,7 +775,7 @@ func TestNetworkVNetSubnetDelete(t *testing.T) {
 }
 
 func TestNetworkVNetSubnetUnknownAction(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	out, _, code := runAzlocal(ts, "network", "vnet", "subnet", "frobnicate",
@@ -783,7 +789,7 @@ func TestNetworkVNetSubnetUnknownAction(t *testing.T) {
 }
 
 func TestNetworkVNetUnknownAction(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	out, _, code := runAzlocal(ts, "network", "vnet", "frobnicate",
@@ -797,7 +803,7 @@ func TestNetworkVNetUnknownAction(t *testing.T) {
 }
 
 func TestNetworkUnknownResource(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	out, _, code := runAzlocal(ts, "network", "frobnicate", "list")
@@ -812,7 +818,7 @@ func TestNetworkUnknownResource(t *testing.T) {
 // --- network nsg ---
 
 func TestNetworkNSGCreateShowListDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	createOut, _, code := runAzlocal(ts, "network", "nsg", "create",
@@ -845,7 +851,7 @@ func TestNetworkNSGCreateShowListDelete(t *testing.T) {
 }
 
 func TestNetworkNSGRuleListAndShow(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "network", "nsg", "create",
@@ -870,7 +876,7 @@ func TestNetworkNSGRuleListAndShow(t *testing.T) {
 // --- network lb ---
 
 func TestNetworkLBCreateShowListDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	createOut, _, code := runAzlocal(ts, "network", "lb", "create",
@@ -904,7 +910,7 @@ func TestNetworkLBCreateShowListDelete(t *testing.T) {
 }
 
 func TestNetworkLBRuleAndProbeList(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	runAzlocal(ts, "network", "lb", "create",
@@ -932,7 +938,7 @@ func TestNetworkLBRuleAndProbeList(t *testing.T) {
 // --- cosmosdb account ---
 
 func TestCosmosDBAccountCreateShowListDelete(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	createOut, _, code := runAzlocal(ts, "cosmosdb", "create",
@@ -965,7 +971,7 @@ func TestCosmosDBAccountCreateShowListDelete(t *testing.T) {
 }
 
 func TestCosmosDBUnknownSubcommand(t *testing.T) {
-	ts := setupMiniblue()
+	ts := setupMiniblue(t)
 	defer ts.Close()
 
 	out, _, code := runAzlocal(ts, "cosmosdb", "frobnicate")

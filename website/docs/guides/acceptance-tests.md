@@ -27,7 +27,7 @@ tests/terraform/azurerm/run.sh network          # one fixture
 tests/terraform/azurerm/run.sh examples/terraform
 ```
 
-The runner starts its own miniblue process in stub mode with `MINIBLUE_DISABLE_DOCKER=1` and in-memory state, ignoring `PERSISTENCE` and `DATABASE_URL`. It generates a throwaway certificate, builds a CA bundle combining the system roots and the miniblue certificate for `SSL_CERT_FILE`, and sets the `ARM_*` provider environment variables. It stops if `PORT` or `TLS_PORT` already accepts connections, so it never tests another miniblue instance. Fixtures only need `provider "azurerm" { features {} }`. The runner cleans up on exit unless `ACC_KEEP=1` is set to keep the working directory.
+The runner starts its own miniblue process in stub mode with `MINIBLUE_DISABLE_DOCKER=1` and an isolated `MINIBLUE_STATE_FILE` inside a temporary directory. It generates a throwaway certificate, builds a CA bundle combining the system roots and the miniblue certificate for `SSL_CERT_FILE`, and sets the `ARM_*` provider environment variables. It stops if `PORT` or `TLS_PORT` already accepts connections, so it never tests another miniblue instance. Fixtures only need `provider "azurerm" { features {} }`. The runner cleans up on exit unless `ACC_KEEP=1` is set to keep the working directory.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

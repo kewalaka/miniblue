@@ -3,12 +3,15 @@ package vm
 import (
 	"bufio"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -21,12 +24,22 @@ import (
 // labeled sections (follow mode multiplexes lines with a [service] prefix).
 // ---------------------------------------------------------------------------
 
+func writeLogText(w io.Writer, s string) {
+	if _, err := io.WriteString(w, s); err != nil {
+		log.Printf("[vm] write log response: %v", err)
+	}
+}
+
 func (h *Handler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	vmName := chi.URLParam(r, "vmName")
 
-	vmRec, ok := h.getVM(sub, rg, vmName)
+	vmRec, ok, err := h.getVM(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", vmName)
 		return
@@ -54,16 +67,24 @@ func (h *Handler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	var targets []target
 	if svcFilter != "" {
-		v, ok := h.store.Get(svcKey(sub, rg, vmName, svcFilter))
+		rec, ok, err := store.GetAs[map[string]interface{}](h.store, svcKey(sub, rg, vmName, svcFilter))
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
 		if !ok {
 			azerr.NotFound(w, "Microsoft.Compute/virtualMachines/services", svcFilter)
 			return
 		}
-		rec, _ := v.(map[string]interface{})
 		cn, _ := rec["_containerName"].(string)
 		targets = append(targets, target{svcFilter, cn})
 	} else {
-		for _, rec := range h.serviceRecords(sub, rg, vmName) {
+		records, err := h.serviceRecords(sub, rg, vmName)
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		for _, rec := range records {
 			name, _ := rec["name"].(string)
 			cn, _ := rec["_containerName"].(string)
 			targets = append(targets, target{name, cn})
@@ -76,19 +97,19 @@ func (h *Handler) GetLogs(w http.ResponseWriter, r *http.Request) {
 		// Snapshot: provisioning events (combined view only) + per-target logs.
 		if svcFilter == "" {
 			for _, line := range provisionEvents(vmRec) {
-				fmt.Fprintln(w, line)
+				writeLogText(w, line+"\n")
 			}
 		}
 		for _, t := range targets {
 			if svcFilter == "" {
-				fmt.Fprintf(w, "==> service: %s <==\n", t.name)
+				writeLogText(w, fmt.Sprintf("==> service: %s <==\n", t.name))
 			}
 			out, err := dockerLogsOutput(t.container, tail)
 			if err != nil {
-				fmt.Fprintf(w, "(logs unavailable: %v)\n", err)
+				writeLogText(w, fmt.Sprintf("(logs unavailable: %v)\n", err))
 				continue
 			}
-			fmt.Fprint(w, out)
+			writeLogText(w, out)
 		}
 		return
 	}
@@ -103,7 +124,7 @@ func (h *Handler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	writeLine := func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintln(w, line)
+		writeLogText(w, line+"\n")
 		flusher.Flush()
 	}
 
@@ -129,7 +150,11 @@ func (h *Handler) GetLogs(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(name string, combined bool) {
 			defer wg.Done()
-			defer reader.Close()
+			defer func() {
+				if closeErr := reader.Close(); closeErr != nil {
+					log.Printf("[vm] close log stream reader: %v", closeErr)
+				}
+			}()
 			scanner := bufio.NewScanner(reader)
 			scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 			for scanner.Scan() {

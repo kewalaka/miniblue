@@ -4,14 +4,28 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kewalaka/miniblue/internal/store"
-	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
+
+func openRestartStore(t *testing.T) (*store.Store, func() *store.Store) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	open := func() *store.Store {
+		t.Helper()
+		st, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	return open(), open
+}
 
 func doReq(s *store.Store, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
@@ -26,7 +40,7 @@ func doReq(s *store.Store, method, path, body string, hdr map[string]string) *ht
 }
 
 func TestHandlersAfterRestart(t *testing.T) {
-	s, restart := storetest.NewFile(t)
+	s, restart := openRestartStore(t)
 	const acct = "/table/devstoreaccount1"
 
 	w := doReq(s, http.MethodPost, acct+"/Tables", `{"TableName":"Orders"}`, nil)
@@ -110,7 +124,7 @@ func TestHandlersAfterRestart(t *testing.T) {
 }
 
 func TestTableUnannotatedInt64Precision(t *testing.T) {
-	s, restart := storetest.NewFile(t)
+	s, restart := openRestartStore(t)
 	const acct = "/table/acct1"
 
 	if w := doReq(s, http.MethodPost, acct+"/Tables", `{"TableName":"Precision"}`, nil); w.Code != http.StatusCreated {

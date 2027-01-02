@@ -43,7 +43,7 @@ func mustRequestWithBody(t *testing.T, method, url, body string) *http.Request {
 }
 
 func TestAppConfigARMStoreCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/" + appConfigStore
 
@@ -79,7 +79,7 @@ func TestAppConfigARMStoreCRUD(t *testing.T) {
 }
 
 func TestAppConfigARMStoreOmitsEmptyEncryption(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/" + appConfigStore
 
@@ -99,7 +99,7 @@ func TestAppConfigARMStoreOmitsEmptyEncryption(t *testing.T) {
 }
 
 func TestAppConfigARMStoreOmitsEmptyKeyVaultEncryption(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/" + appConfigStore
 
@@ -119,7 +119,7 @@ func TestAppConfigARMStoreOmitsEmptyKeyVaultEncryption(t *testing.T) {
 }
 
 func TestAppConfigARMStoreList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts)
 
@@ -138,7 +138,7 @@ func TestAppConfigARMStoreList(t *testing.T) {
 }
 
 func TestAppConfigARMStoreListKeys(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/" + appConfigStore
 
@@ -163,7 +163,7 @@ func TestAppConfigARMStoreListKeys(t *testing.T) {
 }
 
 func TestAppConfigARMStoreListReplicas(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/" + appConfigStore
 
@@ -181,7 +181,7 @@ func TestAppConfigARMStoreListReplicas(t *testing.T) {
 }
 
 func TestAppConfigARMStoreNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", appConfigARMBase(ts)+"/nonexistent", "")
 	defer resp.Body.Close()
@@ -189,7 +189,7 @@ func TestAppConfigARMStoreNotFound(t *testing.T) {
 }
 
 func TestAppConfigARMStoreDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/store-del"
 
@@ -205,7 +205,7 @@ func TestAppConfigARMStoreDelete(t *testing.T) {
 }
 
 func TestAppConfigARMResponseHasID(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := appConfigARMBase(ts) + "/mystore"
 
@@ -220,7 +220,7 @@ func TestAppConfigARMResponseHasID(t *testing.T) {
 }
 
 func TestAppConfigARMEndpointFormat(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	storeName := "teststoreendpt"
 	base := appConfigARMBase(ts) + "/" + storeName
@@ -237,7 +237,7 @@ func TestAppConfigARMEndpointFormat(t *testing.T) {
 }
 
 func TestAppConfigARMDoesNotBreakDataPlane(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/appconfig/mystore/kv"
 
@@ -251,7 +251,7 @@ func TestAppConfigARMDoesNotBreakDataPlane(t *testing.T) {
 }
 
 func TestAppConfigDataPlaneAzConfigHostCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	host := appConfigStore + ".azconfig.io"
 	base := ts.URL + "/kv/mykey"
@@ -282,7 +282,7 @@ func TestAppConfigDataPlaneAzConfigHostCRUD(t *testing.T) {
 }
 
 func TestAppConfigDataPlaneAzConfigHostLabelsAndSlashKeys(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	host := appConfigStore + ".azconfig.io"
 	base := ts.URL + "/kv/folder/key"

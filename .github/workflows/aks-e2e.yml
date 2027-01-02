@@ -99,7 +99,7 @@ jobs:
       - name: Start miniblue with AKS_BACKEND=k3s
         run: |
           mkdir -p /tmp/mb-cert
-          AKS_BACKEND=k3s LOCAL_AZURE_CERT_DIR=/tmp/mb-cert ./bin/miniblue > /tmp/miniblue.log 2>&1 &
+          AKS_BACKEND=k3s MINIBLUE_STATE_FILE=/tmp/mb-state.json LOCAL_AZURE_CERT_DIR=/tmp/mb-cert ./bin/miniblue > /tmp/miniblue.log 2>&1 &
           for i in $(seq 1 20); do
             if curl -fs http://localhost:4566/health > /dev/null; then
               echo "ready after ${i}s"; break
@@ -213,7 +213,7 @@ jobs:
       - name: Start miniblue (stub mode is enough for terraform plan/apply)
         run: |
           mkdir -p /tmp/mb-cert
-          LOCAL_AZURE_CERT_DIR=/tmp/mb-cert ./bin/miniblue > /tmp/miniblue.log 2>&1 &
+          MINIBLUE_STATE_FILE=/tmp/mb-state.json LOCAL_AZURE_CERT_DIR=/tmp/mb-cert ./bin/miniblue > /tmp/miniblue.log 2>&1 &
           for i in $(seq 1 20); do
             if curl -fs http://localhost:4566/health > /dev/null; then
               echo "ready after ${i}s"; break

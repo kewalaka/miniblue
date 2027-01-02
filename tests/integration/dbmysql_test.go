@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/server"
@@ -48,13 +49,25 @@ func TestMain(m *testing.M) {
 
 	os.Setenv("MYSQL_URL", mysqlURL)
 
-	srv := server.New()
+	stateDir, err := os.MkdirTemp("", "miniblue-integration-*")
+	if err != nil {
+		_ = mysqlContainer.Terminate(ctx)
+		log.Fatalf("failed to create temp state dir: %v", err)
+	}
+
+	srv, err := server.New(server.Config{StatePath: filepath.Join(stateDir, "state.json")})
+	if err != nil {
+		_ = os.RemoveAll(stateDir)
+		_ = mysqlContainer.Terminate(ctx)
+		log.Fatalf("failed to create server: %v", err)
+	}
 	ts := httptest.NewServer(srv.Handler())
 	serverURL = ts.URL
 
 	code := m.Run()
 
 	ts.Close()
+	_ = os.RemoveAll(stateDir)
 	os.Unsetenv("MYSQL_URL")
 	if err := mysqlContainer.Terminate(ctx); err != nil {
 		log.Printf("failed to terminate MySQL container: %v", err)

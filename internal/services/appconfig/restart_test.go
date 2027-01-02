@@ -3,14 +3,28 @@ package appconfig
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kewalaka/miniblue/internal/store"
-	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
+
+func newFileStore(t *testing.T) (*store.Store, func() *store.Store) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	open := func() *store.Store {
+		t.Helper()
+		st, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	return open(), open
+}
 
 func do(s *store.Store, method, path, body string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
@@ -22,7 +36,7 @@ func do(s *store.Store, method, path, body string) *httptest.ResponseRecorder {
 
 // After a restart the store returns decoded maps, not KeyValue structs.
 func TestGetKeyValueAfterRestart(t *testing.T) {
-	s, restart := storetest.NewFile(t)
+	s, restart := newFileStore(t)
 	const path = "/appconfig/store1/kv/my-key"
 	if w := do(s, http.MethodPut, path, `{"value":"v1"}`); w.Code != http.StatusOK {
 		t.Fatalf("set: %d %s", w.Code, w.Body)

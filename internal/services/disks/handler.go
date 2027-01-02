@@ -3,6 +3,7 @@ package disks
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -226,6 +227,30 @@ func buildResponse(sub, rg, name string, input map[string]interface{}, existing 
 	return resp
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[disks] failed to write JSON response: %v", err)
+	}
+}
+
+func (h *Handler) scanValues(w http.ResponseWriter, prefix string) ([]interface{}, bool) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		azerr.Write(w, err)
+		return nil, false
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return nil, false
+		}
+		items = append(items, item)
+	}
+	return items, true
+}
+
 func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
@@ -241,12 +266,19 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	k := h.key(sub, rg, name)
-	existing, _ := h.store.Get(k)
-	disk := buildResponse(sub, rg, name, input, asMap(existing))
-	h.store.Set(k, disk)
+	existing, _, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	disk := buildResponse(sub, rg, name, input, existing)
+	if err := h.store.Put(k, disk); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	// The Compute disk SDK only accepts 200/202 for PUT; 201 fails the apply.
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(disk)
+	writeJSON(w, disk)
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +287,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "diskName")
 
 	k := h.key(sub, rg, name)
-	existing, ok := h.store.Get(k)
+	existingMap, ok, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/disks", name)
 		return
@@ -268,10 +304,12 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	if patch == nil {
 		patch = map[string]interface{}{}
 	}
-	existingMap := asMap(existing)
 	disk := buildResponse(sub, rg, name, mergePatch(existingMap, patch), existingMap)
-	h.store.Set(k, disk)
-	json.NewEncoder(w).Encode(disk)
+	if err := h.store.Put(k, disk); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, disk)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -279,12 +317,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "diskName")
 
-	v, ok := h.store.Get(h.key(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/disks", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +335,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "diskName")
 
 	// VM deletion already removes OS/data disks, so a follow-up disk delete must succeed.
-	if !h.store.Delete(h.key(sub, rg, name)) {
+	removed, err := h.store.Remove(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -303,26 +350,37 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("disk:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "disk:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("disk:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "disk:"+sub+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) BeginGetAccess(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "diskName")
-	if _, ok := h.store.Get(h.key(sub, rg, name)); !ok {
+	_, exists, err := h.store.Lookup(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "Microsoft.Compute/disks", name)
 		return
 	}
 	id := resourceID(sub, rg, name)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"accessSAS": fakeSASHost + id + "?sv=" + fakeSASVersion + "&sig=" + fakeSASSignature,
 	})
 }
@@ -331,9 +389,14 @@ func (h *Handler) EndGetAccess(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "diskName")
-	if _, ok := h.store.Get(h.key(sub, rg, name)); !ok {
+	_, exists, err := h.store.Lookup(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "Microsoft.Compute/disks", name)
 		return
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{})
+	writeJSON(w, map[string]interface{}{})
 }

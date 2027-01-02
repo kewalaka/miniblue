@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,8 +15,12 @@ import (
 )
 
 func TestTokenPerClientOID(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := chi.NewRouter()
-	NewHandler(store.New()).Register(r)
+	NewHandler(st).Register(r)
 
 	request := func(tenant, clientID string) token.Claims {
 		t.Helper()

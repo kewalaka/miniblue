@@ -5,7 +5,7 @@ import (
 )
 
 func TestLoadBalancerLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -115,7 +115,7 @@ func TestLoadBalancerLifecycle(t *testing.T) {
 }
 
 func TestLoadBalancerNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -130,7 +130,7 @@ func TestLoadBalancerNotFound(t *testing.T) {
 }
 
 func TestLoadBalancerDeleteNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -141,7 +141,7 @@ func TestLoadBalancerDeleteNotFound(t *testing.T) {
 }
 
 func TestLoadBalancerEmptyList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -157,7 +157,7 @@ func TestLoadBalancerEmptyList(t *testing.T) {
 }
 
 func TestLoadBalancerDefaults(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -192,7 +192,7 @@ func TestLoadBalancerDefaults(t *testing.T) {
 }
 
 func TestLoadBalancerMultiple(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -220,7 +220,7 @@ func TestLoadBalancerMultiple(t *testing.T) {
 }
 
 func TestBackendAddressPoolLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -280,7 +280,7 @@ func TestBackendAddressPoolLifecycle(t *testing.T) {
 }
 
 func TestBackendAddressPoolNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -295,7 +295,7 @@ func TestBackendAddressPoolNotFound(t *testing.T) {
 }
 
 func TestProbeLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -352,7 +352,7 @@ func TestProbeLifecycle(t *testing.T) {
 }
 
 func TestProbeDefaults(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -380,7 +380,7 @@ func TestProbeDefaults(t *testing.T) {
 }
 
 func TestProbeNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -395,7 +395,7 @@ func TestProbeNotFound(t *testing.T) {
 }
 
 func TestLoadBalancingRuleLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -453,7 +453,7 @@ func TestLoadBalancingRuleLifecycle(t *testing.T) {
 }
 
 func TestLoadBalancingRuleNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -468,7 +468,7 @@ func TestLoadBalancingRuleNotFound(t *testing.T) {
 }
 
 func TestLoadBalancerSubResourcesMultiple(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers"
 	av := "?api-version=2023-09-01"
@@ -504,7 +504,7 @@ func TestLoadBalancerSubResourcesMultiple(t *testing.T) {
 }
 
 func TestLoadBalancerResourceGuidStableAcrossPuts(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/loadBalancers/lb1"
 	av := "?api-version=2023-09-01"

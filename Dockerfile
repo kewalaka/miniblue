@@ -7,7 +7,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X github.com/kewalaka/miniblue/internal/server.Version=${VERSION}" -o /miniblue ./cmd/miniblue
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /azlocal ./cmd/azlocal
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /healthcheck ./cmd/healthcheck
-RUN mkdir -p /home/nonroot
+RUN mkdir -p /home/nonroot /data
 
 FROM scratch AS slim
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
@@ -15,9 +15,11 @@ COPY --from=builder /miniblue /miniblue
 COPY --from=builder /azlocal /azlocal
 COPY --from=builder /healthcheck /healthcheck
 COPY --from=builder --chown=65534:65534 /home/nonroot /home/nonroot
+COPY --from=builder --chown=65534:65534 /data /data
 EXPOSE 4566 4567
 ENV PORT=4566
 ENV HOME=/home/nonroot
+ENV MINIBLUE_STATE_FILE=/data/state.json
 USER 65534
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/healthcheck"]
 ENTRYPOINT ["/miniblue"]
@@ -31,9 +33,11 @@ COPY --from=builder /miniblue /miniblue
 COPY --from=builder /azlocal /azlocal
 COPY --from=builder /healthcheck /healthcheck
 COPY --from=builder --chown=65534:65534 /home/nonroot /home/nonroot
+COPY --from=builder --chown=65534:65534 /data /data
 EXPOSE 4566 4567
 ENV PORT=4566
 ENV HOME=/home/nonroot
+ENV MINIBLUE_STATE_FILE=/data/state.json
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/healthcheck"]
 ENTRYPOINT ["/miniblue"]
 

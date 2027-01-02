@@ -11,8 +11,8 @@ miniblue works with zero configuration out of the box. This page covers everythi
 | `LOG_LEVEL` | `info` | Log verbosity: `debug`, `info`, `warn`, `error` |
 | `LOCAL_AZURE_ENDPOINT` | `http://localhost:4566` | Endpoint used by the `azlocal` CLI |
 | `LOCAL_AZURE_CERT_DIR` | `~/.miniblue` | Directory for TLS certificate and key |
-| `DATABASE_URL` | _(unset)_ | PostgreSQL connection string for persistent storage |
-| `MINIBLUE_STORAGE_ENDPOINT` | _(unset)_ | Overrides storage account data-plane endpoints to point to local server (enables SDK/data-plane testing) |
+| `MINIBLUE_STATE_FILE` | `~/.miniblue/state.json` | File path for atomic Emulator state persistence (`/data/state.json` in Docker) |
+| `MINIBLUE_STORAGE_ENDPOINT` | _(unset)_ | Overrides storage account data-plane endpoints to point to local server |
 | `MINIBLUE_DISABLE_SHAREDKEY_AUTH` | _(unset)_ | When truthy (`1`, `true`, `yes`, `on`), skips all blob data-plane authentication (SharedKey and Bearer); tokens are never validated. Development only. Never enable in environments that model production. |
 | `MINIBLUE_DISABLE_DOCKER` | _(unset)_ | When set, forces [Virtual Machines](../services/virtual-machines.md) into stub mode even if a Docker daemon is reachable. |
 
@@ -113,19 +113,21 @@ LOCAL_AZURE_CERT_DIR=/tmp/my-certs ./bin/miniblue
 
 ### Persistent storage
 
-By default, miniblue stores data in memory and clears it on restart. For persistent storage, set `DATABASE_URL`:
+miniblue persists Emulator state atomically on every write to `~/.miniblue/state.json` on the host and `/data/state.json` inside the container. Set `MINIBLUE_STATE_FILE` to choose a custom snapshot path:
 
 ```bash
-DATABASE_URL=postgres://user:pass@localhost:5432/miniblue ./bin/miniblue
+MINIBLUE_STATE_FILE=/tmp/miniblue-state.json ./bin/miniblue
 ```
 
-Or use the included Postgres docker-compose file:
+In Docker, mount a volume at `/data` to retain state across container recreation:
 
 ```bash
-docker-compose -f docker-compose.postgres.yml up
+docker run -p 4566:4566 -p 443:4567 -p 4567:4567 \
+  -v miniblue-data:/data \
+  kewalaka/miniblue:latest
 ```
 
-Persisted state in a file or Postgres includes a schema version. If a miniblue release changes how state is stored, miniblue stops on startup with a message naming both versions. Delete `~/.miniblue/state.json` (or run `TRUNCATE miniblue_store` on Postgres) and restart. miniblue never resets state automatically.
+The state file carries a schema version. If a release changes the snapshot schema, miniblue refuses to start and prints the file path so you can delete the snapshot or call `POST /_miniblue/reset` on a running instance. miniblue never deletes an incompatible snapshot automatically.
 
 ## Docker configuration
 

@@ -5,7 +5,7 @@ import (
 )
 
 func TestAppGatewayLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"
@@ -137,7 +137,7 @@ func TestAppGatewayLifecycle(t *testing.T) {
 }
 
 func TestAppGatewayNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"
@@ -152,7 +152,7 @@ func TestAppGatewayNotFound(t *testing.T) {
 }
 
 func TestAppGatewayDeleteNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"
@@ -163,7 +163,7 @@ func TestAppGatewayDeleteNotFound(t *testing.T) {
 }
 
 func TestAppGatewayEmptyList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"
@@ -179,7 +179,7 @@ func TestAppGatewayEmptyList(t *testing.T) {
 }
 
 func TestAppGatewayDefaultSku(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"
@@ -221,7 +221,7 @@ func TestAppGatewayDefaultSku(t *testing.T) {
 }
 
 func TestAppGatewayMultiple(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/applicationGateways"
 	av := "?api-version=2023-09-01"

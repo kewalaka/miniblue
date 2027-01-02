@@ -5,7 +5,7 @@ import (
 )
 
 func TestServiceBusQueueConflict(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/servicebus/myns/queues/orders"
 
@@ -26,7 +26,7 @@ func TestServiceBusQueueConflict(t *testing.T) {
 }
 
 func TestServiceBusSendToNonexistentQueue(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "POST", ts.URL+"/servicebus/myns/queues/nope/messages", `{"body":"test"}`)
@@ -35,7 +35,7 @@ func TestServiceBusSendToNonexistentQueue(t *testing.T) {
 }
 
 func TestServiceBusSendAndReceive(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/servicebus/myns/queues/orders"
 
@@ -57,7 +57,7 @@ func TestServiceBusSendAndReceive(t *testing.T) {
 }
 
 func TestServiceBusDeleteAndSend(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/servicebus/myns/queues/temp"
 

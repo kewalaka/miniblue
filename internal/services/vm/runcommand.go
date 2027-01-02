@@ -19,7 +19,11 @@ func (h *Handler) RunCommand(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	vmName := chi.URLParam(r, "vmName")
 
-	vmRec, ok := h.getVM(sub, rg, vmName)
+	vmRec, ok, err := h.getVM(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", vmName)
 		return
@@ -58,7 +62,7 @@ func (h *Handler) RunCommand(w http.ResponseWriter, r *http.Request) {
 	if exitCode != 0 {
 		code = fmt.Sprintf("ProvisioningState/failed/exitCode=%d", exitCode)
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"value": []interface{}{
 			map[string]interface{}{
 				"code":    code,

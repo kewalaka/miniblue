@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"encoding/json"
+	"log"
 	"os"
 
 	"github.com/kewalaka/miniblue/internal/store"
@@ -17,31 +19,52 @@ import (
 func CleanupRG(s *store.Store, sub, rg string) {
 	p := sub + ":" + rg + ":"
 	dockerOK := checkDockerCached()
-	for _, item := range s.ListByPrefix("vm:" + p) {
-		rec, ok := item.(map[string]interface{})
-		if !ok {
+	vmEntries, err := s.Scan("vm:" + p)
+	if err != nil {
+		log.Printf("[vm] cleanup scan vm:%s: %v", p, err)
+		return
+	}
+	for _, kv := range vmEntries {
+		var rec map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &rec); err != nil {
+			log.Printf("[vm] cleanup decode %s: %v", kv.Key, err)
 			continue
 		}
-		removeDependencies(s, sub, rg, rec)
+		if err := removeDependencies(s, sub, rg, rec); err != nil {
+			log.Printf("[vm] cleanup dependencies %s: %v", kv.Key, err)
+		}
 		name, _ := rec["name"].(string)
 		if secret, _ := rec["_identitySecret"].(string); secret != "" {
-			s.Delete(secretKey(secret))
+			if _, err := s.Remove(secretKey(secret)); err != nil {
+				log.Printf("[vm] cleanup secret %s: %v", secret, err)
+			}
 		}
 		if !dockerOK || name == "" {
 			continue
 		}
-		for _, svcItem := range s.ListByPrefix("vmsvc:" + p + name + ":") {
-			svc, _ := svcItem.(map[string]interface{})
-			if cn, _ := svc["_containerName"].(string); cn != "" {
-				dockerRemove(cn)
+		svcEntries, err := s.Scan("vmsvc:" + p + name + ":")
+		if err != nil {
+			log.Printf("[vm] cleanup scan vmsvc:%s%s: %v", p, name, err)
+		} else {
+			for _, skv := range svcEntries {
+				var svc map[string]interface{}
+				if err := json.Unmarshal(skv.Value, &svc); err != nil {
+					log.Printf("[vm] cleanup decode %s: %v", skv.Key, err)
+					continue
+				}
+				if cn, _ := svc["_containerName"].(string); cn != "" {
+					dockerRemove(cn)
+				}
 			}
 		}
 		dockerRemove(vmContainerName(rg, name))
 		dockerNetworkRemove(vmNetworkName(rg, name))
 	}
-	s.DeleteByPrefix("vm:" + p)
-	s.DeleteByPrefix("vmsvc:" + p)
-	s.DeleteByPrefix("vmext:" + p)
+	for _, prefix := range []string{"vm:" + p, "vmsvc:" + p, "vmext:" + p} {
+		if _, err := s.RemovePrefix(prefix); err != nil {
+			log.Printf("[vm] cleanup prefix %s: %v", prefix, err)
+		}
+	}
 }
 
 // checkDockerCached memoizes the Docker probe for cascade calls, which run in

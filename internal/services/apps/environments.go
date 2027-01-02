@@ -1,7 +1,6 @@
 package apps
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -73,19 +72,28 @@ func (h *Handler) CreateOrUpdateManagedEnvironment(w http.ResponseWriter, r *htt
 	name := chi.URLParam(r, "name")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	env := h.buildManagedEnvironmentResponse(sub, rg, name, input)
 	k := h.managedEnvKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, env)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, env); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(env)
+	writeJSON(w, env)
 }
 
 func (h *Handler) GetManagedEnvironment(w http.ResponseWriter, r *http.Request) {
@@ -93,12 +101,11 @@ func (h *Handler) GetManagedEnvironment(w http.ResponseWriter, r *http.Request) 
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.managedEnvKey(sub, rg, name))
+	env, ok := h.getMap(w, h.managedEnvKey(sub, rg, name), "Microsoft.App/managedEnvironments", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/managedEnvironments", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, env)
 }
 
 func (h *Handler) DeleteManagedEnvironment(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +113,12 @@ func (h *Handler) DeleteManagedEnvironment(w http.ResponseWriter, r *http.Reques
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	if !h.store.Delete(h.managedEnvKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.managedEnvKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.App/managedEnvironments", name)
 		return
 	}
@@ -116,6 +128,9 @@ func (h *Handler) DeleteManagedEnvironment(w http.ResponseWriter, r *http.Reques
 func (h *Handler) ListManagedEnvironments(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("managedenv:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "managedenv:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }

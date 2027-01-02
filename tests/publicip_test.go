@@ -5,7 +5,7 @@ import (
 )
 
 func TestPublicIPLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -85,7 +85,7 @@ func TestPublicIPLifecycle(t *testing.T) {
 }
 
 func TestPublicIPNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -100,7 +100,7 @@ func TestPublicIPNotFound(t *testing.T) {
 }
 
 func TestPublicIPDeleteNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -111,7 +111,7 @@ func TestPublicIPDeleteNotFound(t *testing.T) {
 }
 
 func TestPublicIPEmptyList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -127,7 +127,7 @@ func TestPublicIPEmptyList(t *testing.T) {
 }
 
 func TestPublicIPDefaults(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -158,7 +158,7 @@ func TestPublicIPDefaults(t *testing.T) {
 
 // azurerm reads zones and ipTags back; dropping them shows as plan drift.
 func TestPublicIPZonesAndIPTagsRoundTrip(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"
@@ -189,7 +189,7 @@ func TestPublicIPZonesAndIPTagsRoundTrip(t *testing.T) {
 }
 
 func TestPublicIPMultipleResources(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/publicIPAddresses"
 	av := "?api-version=2023-09-01"

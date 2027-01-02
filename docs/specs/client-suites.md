@@ -23,7 +23,7 @@ Isolation today is one hard-coded subscription (the all-zeros GUID). Until a mul
 
 | Step | Pattern | miniblue today | Action |
 |---|---|---|---|
-| Start the emulator | a fresh process or image per suite, private ports, in-memory state | `tests/terraform/azurerm/run.sh` starts the binary in stub mode (`MINIBLUE_DISABLE_DOCKER=1`), on private ports, with `PERSISTENCE` and `DATABASE_URL` ignored, and refuses to run if the port is already taken | Reuse for SDK and `az` jobs. Test the shipped image in at least one job (`e2e.yml` already builds it) |
+| Start the emulator | a fresh process or image per suite, private ports, isolated throwaway state file | `tests/terraform/azurerm/run.sh` starts the binary in stub mode (`MINIBLUE_DISABLE_DOCKER=1`), on private ports, with `MINIBLUE_STATE_FILE` pointed at a temp directory, and refuses to run if the port is already taken | Reuse for SDK and `az` jobs. Test the shipped image in at least one job (`e2e.yml` already builds it) |
 | TLS | a throwaway certificate generated per run | `LOCAL_AZURE_CERT_DIR` points the child at a temp dir; the CA bundle is built from system roots plus the run's cert | Keep generating per run. Never commit keys or certificates |
 | Trust | append the cert to every CA store the client reads | `SSL_CERT_FILE` only (Go, Terraform) | Add the per-client rows in the next section |
 | Endpoint discovery | clients get their endpoints from configuration, not from DNS tricks | azurerm uses `ARM_METADATA_HOSTNAME=localhost:<tls port>`; azapi uses provider endpoint variables | Add a `cloud.json` template for `az` and reuse it for the scripted scenario |

@@ -28,20 +28,6 @@ spec:
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
-            {{- if .Values.persistence.enabled }}
-            - name: PERSISTENCE
-              value: "1"
-            {{- end }}
-            {{- if .Values.databaseUrl }}
-            - name: DATABASE_URL
-              value: {{ .Values.databaseUrl | quote }}
-            {{- else if .Values.databaseUrlSecret.name }}
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.databaseUrlSecret.name }}
-                  key: {{ .Values.databaseUrlSecret.key | default "url" }}
-            {{- end }}
           {{- with .Values.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}
@@ -60,14 +46,14 @@ spec:
             periodSeconds: 5
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.persistence.enabled }}
           volumeMounts:
             - name: data
-              mountPath: /home/miniblue
-          {{- end }}
-      {{- if .Values.persistence.enabled }}
+              mountPath: /data
       volumes:
         - name: data
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-data
-      {{- end }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

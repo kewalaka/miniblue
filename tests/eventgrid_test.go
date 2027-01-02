@@ -5,7 +5,7 @@ import (
 )
 
 func TestEventGridCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.EventGrid/topics"
 	av := "?api-version=2023-12-15-preview"

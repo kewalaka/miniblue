@@ -3,14 +3,28 @@ package dbpostgres
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kewalaka/miniblue/internal/store"
-	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
+
+func newFileStore(t *testing.T) (*store.Store, func() *store.Store) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	open := func() *store.Store {
+		t.Helper()
+		st, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	return open(), open
+}
 
 func do(s *store.Store, method, path string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
@@ -23,7 +37,7 @@ func do(s *store.Store, method, path string) *httptest.ResponseRecorder {
 // After a restart the store returns decoded maps, not Database structs, so the
 // real databases must still be found and dropped when the server is deleted.
 func TestDeleteServerDropsDatabasesAfterRestart(t *testing.T) {
-	s, restart := storetest.NewFile(t)
+	s, restart := newFileStore(t)
 	// Setup must not reach a real Postgres, even if POSTGRES_URL is inherited.
 	t.Setenv("POSTGRES_URL", "")
 	const server = "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforPostgreSQL/flexibleServers/srv1"

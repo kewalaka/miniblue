@@ -5,7 +5,7 @@ import (
 )
 
 func TestHealthEndpoint(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/health", "")
@@ -25,7 +25,7 @@ func TestHealthEndpoint(t *testing.T) {
 }
 
 func TestAzureResponseHeaders(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/health", "")
@@ -43,7 +43,7 @@ func TestAzureResponseHeaders(t *testing.T) {
 }
 
 func TestAPIVersionOptional(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	// Without api-version should still work (miniblue is lenient)
@@ -53,7 +53,7 @@ func TestAPIVersionOptional(t *testing.T) {
 }
 
 func TestAPIVersionAccepted(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	// With api-version should also work
@@ -63,7 +63,7 @@ func TestAPIVersionAccepted(t *testing.T) {
 }
 
 func TestResetEndpoint(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	// Create a resource

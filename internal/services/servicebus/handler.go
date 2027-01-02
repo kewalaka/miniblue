@@ -2,9 +2,11 @@ package servicebus
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -13,17 +15,17 @@ import (
 )
 
 type Queue struct {
-	Name       string    `json:"name"`
+	Name       string     `json:"name"`
 	Properties QueueProps `json:"properties"`
 }
 
 type QueueProps struct {
-	Status                string `json:"status"`
-	MessageCount          int    `json:"messageCount"`
-	MaxDeliveryCount      int    `json:"maxDeliveryCount"`
-	DefaultMessageTTL     string `json:"defaultMessageTimeToLive"`
-	LockDuration          string `json:"lockDuration"`
-	CreatedAt             string `json:"createdAt"`
+	Status            string `json:"status"`
+	MessageCount      int    `json:"messageCount"`
+	MaxDeliveryCount  int    `json:"maxDeliveryCount"`
+	DefaultMessageTTL string `json:"defaultMessageTimeToLive"`
+	LockDuration      string `json:"lockDuration"`
+	CreatedAt         string `json:"createdAt"`
 }
 
 type Message struct {
@@ -39,6 +41,37 @@ type Handler struct {
 
 func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("servicebus write response: %v", err)
+	}
+}
+
+func (h *Handler) scanItems(prefix string) ([]any, error) {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(entries))
+	for _, kv := range entries {
+		var item any
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -103,7 +136,12 @@ func (h *Handler) CreateQueue(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "queueName")
 
 	k := h.queueKey(ns, name)
-	if h.store.Exists(k) {
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if exists {
 		azerr.Conflict(w, "Microsoft.ServiceBus/namespaces/queues", name)
 		return
 	}
@@ -111,55 +149,78 @@ func (h *Handler) CreateQueue(w http.ResponseWriter, r *http.Request) {
 	q := Queue{
 		Name: name,
 		Properties: QueueProps{
-			Status:                "Active",
-			MessageCount:          0,
-			MaxDeliveryCount:      10,
-			DefaultMessageTTL:     "P14D",
-			LockDuration:          "PT1M",
-			CreatedAt:             time.Now().UTC().Format(time.RFC3339),
+			Status:            "Active",
+			MessageCount:      0,
+			MaxDeliveryCount:  10,
+			DefaultMessageTTL: "P14D",
+			LockDuration:      "PT1M",
+			CreatedAt:         time.Now().UTC().Format(time.RFC3339),
 		},
 	}
 
-	h.store.Set(k, q)
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(q)
+	if err := h.store.Put(k, q); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, q)
 }
 
 func (h *Handler) GetQueue(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "queueName")
 
-	v, ok := h.store.Get(h.queueKey(ns, name))
+	v, ok, err := store.GetAs[any](h.store, h.queueKey(ns, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/queues", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteQueue(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Delete(h.queueKey(ns, name)) {
+	deleted, err := h.store.Remove(h.queueKey(ns, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/queues", name)
 		return
 	}
-	h.store.DeleteByPrefix(h.msgPrefix(ns, name))
+	if _, err := h.store.RemovePrefix(h.msgPrefix(ns, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
 func (h *Handler) ListQueues(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
-	items := h.store.ListByPrefix("sb:queue:" + ns + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("sb:queue:" + ns + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	queue := chi.URLParam(r, "queueName")
 
-	if !h.store.Exists(h.queueKey(ns, queue)) {
+	_, exists, err := h.store.Lookup(h.queueKey(ns, queue))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/queues", queue)
 		return
 	}
@@ -179,29 +240,41 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 		EnqueuedTime: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	h.store.Set(h.msgPrefix(ns, queue)+msg.MessageId, msg)
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(msg)
+	if err := h.store.Put(h.msgPrefix(ns, queue)+msg.MessageId, msg); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, msg)
 }
 
 func (h *Handler) ReceiveMessage(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	queue := chi.URLParam(r, "queueName")
 
-	if !h.store.Exists(h.queueKey(ns, queue)) {
+	_, exists, err := h.store.Lookup(h.queueKey(ns, queue))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/queues", queue)
 		return
 	}
 
-	// Get messages sorted by key (zero-padded IDs ensure FIFO order)
-	prefix := h.msgPrefix(ns, queue)
-	keys := h.store.ListKeysByPrefix(prefix)
-	if len(keys) > 0 {
-		sort.Strings(keys)
-		if v, ok := h.store.Get(keys[0]); ok {
-			json.NewEncoder(w).Encode(v)
+	// Scan returns entries sorted by key (zero-padded IDs ensure FIFO order).
+	entries, err := h.store.Scan(h.msgPrefix(ns, queue))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if len(entries) > 0 {
+		var v any
+		if err := json.Unmarshal(entries[0].Value, &v); err != nil {
+			azerr.Write(w, err)
 			return
 		}
+		writeJSON(w, http.StatusOK, v)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -223,14 +296,14 @@ func (h *Handler) buildNamespaceResponse(sub, rg, name string) map[string]interf
 			"tier": "Standard",
 		},
 		"properties": map[string]interface{}{
-			"provisioningState":       "Succeeded",
-			"status":                  "Active",
-			"serviceBusEndpoint":      "https://" + name + ".servicebus.windows.net:443/",
-			"metricId":                sub + ":" + name,
-			"createdAt":               "2026-01-01T00:00:00Z",
-			"updatedAt":               "2026-01-01T00:00:00Z",
-			"disableLocalAuth":        false,
-			"zoneRedundant":           false,
+			"provisioningState":  "Succeeded",
+			"status":             "Active",
+			"serviceBusEndpoint": "https://" + name + ".servicebus.windows.net:443/",
+			"metricId":           sub + ":" + name,
+			"createdAt":          "2026-01-01T00:00:00Z",
+			"updatedAt":          "2026-01-01T00:00:00Z",
+			"disableLocalAuth":   false,
+			"zoneRedundant":      false,
 		},
 	}
 }
@@ -241,17 +314,23 @@ func (h *Handler) CreateOrUpdateNamespace(w http.ResponseWriter, r *http.Request
 	name := chi.URLParam(r, "namespaceName")
 
 	k := h.namespaceKey(sub, rg, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	ns := h.buildNamespaceResponse(sub, rg, name)
-	h.store.Set(k, ns)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(k, ns); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(ns)
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, ns)
 }
 
 func (h *Handler) GetNamespace(w http.ResponseWriter, r *http.Request) {
@@ -259,12 +338,16 @@ func (h *Handler) GetNamespace(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "namespaceName")
 
-	v, ok := h.store.Get(h.namespaceKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.namespaceKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteNamespace(w http.ResponseWriter, r *http.Request) {
@@ -272,20 +355,35 @@ func (h *Handler) DeleteNamespace(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "namespaceName")
 
-	if !h.store.Delete(h.namespaceKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.namespaceKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces", name)
 		return
 	}
-	h.store.DeleteByPrefix("sb:queue:" + name + ":")
-	h.store.DeleteByPrefix("sb:topic:" + name + ":")
+	if _, err := h.store.RemovePrefix("sb:queue:" + name + ":"); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if _, err := h.store.RemovePrefix("sb:topic:" + name + ":"); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
 func (h *Handler) ListNamespaces(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("sb:namespace:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("sb:namespace:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) armQueueKey(sub, rg, ns, name string) string {
@@ -298,12 +396,12 @@ func (h *Handler) buildARMQueueResponse(sub, rg, ns, name string) map[string]int
 		"name": name,
 		"type": "Microsoft.ServiceBus/namespaces/queues",
 		"properties": map[string]interface{}{
-			"status":                  "Active",
-			"messageCount":            0,
-			"maxDeliveryCount":        10,
+			"status":                   "Active",
+			"messageCount":             0,
+			"maxDeliveryCount":         10,
 			"defaultMessageTimeToLive": "P14D",
-			"lockDuration":            "PT1M",
-			"createdAt":               "2026-01-01T00:00:00Z",
+			"lockDuration":             "PT1M",
+			"createdAt":                "2026-01-01T00:00:00Z",
 		},
 	}
 }
@@ -315,17 +413,23 @@ func (h *Handler) CreateQueueARM(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "queueName")
 
 	k := h.armQueueKey(sub, rg, ns, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	q := h.buildARMQueueResponse(sub, rg, ns, name)
-	h.store.Set(k, q)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(k, q); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(q)
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, q)
 }
 
 func (h *Handler) GetQueueARM(w http.ResponseWriter, r *http.Request) {
@@ -334,12 +438,16 @@ func (h *Handler) GetQueueARM(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespaceName")
 	name := chi.URLParam(r, "queueName")
 
-	v, ok := h.store.Get(h.armQueueKey(sub, rg, ns, name))
+	v, ok, err := store.GetAs[any](h.store, h.armQueueKey(sub, rg, ns, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/queues", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteQueueARM(w http.ResponseWriter, r *http.Request) {
@@ -348,7 +456,12 @@ func (h *Handler) DeleteQueueARM(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespaceName")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Delete(h.armQueueKey(sub, rg, ns, name)) {
+	deleted, err := h.store.Remove(h.armQueueKey(sub, rg, ns, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/queues", name)
 		return
 	}
@@ -359,8 +472,12 @@ func (h *Handler) ListQueuesARM(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	ns := chi.URLParam(r, "namespaceName")
-	items := h.store.ListByPrefix("sb:armqueue:" + sub + ":" + rg + ":" + ns + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("sb:armqueue:" + sub + ":" + rg + ":" + ns + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) armTopicKey(sub, rg, ns, name string) string {
@@ -374,26 +491,32 @@ func (h *Handler) CreateTopicARM(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "topicName")
 
 	k := h.armTopicKey(sub, rg, ns, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	t := map[string]interface{}{
 		"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.ServiceBus/namespaces/" + ns + "/topics/" + name,
 		"name": name,
 		"type": "Microsoft.ServiceBus/namespaces/topics",
 		"properties": map[string]interface{}{
-			"status":                  "Active",
+			"status":                   "Active",
 			"defaultMessageTimeToLive": "P14D",
-			"createdAt":               "2026-01-01T00:00:00Z",
+			"createdAt":                "2026-01-01T00:00:00Z",
 		},
 	}
-	h.store.Set(k, t)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(k, t); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(t)
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, t)
 }
 
 func (h *Handler) GetTopicARM(w http.ResponseWriter, r *http.Request) {
@@ -402,12 +525,16 @@ func (h *Handler) GetTopicARM(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespaceName")
 	name := chi.URLParam(r, "topicName")
 
-	v, ok := h.store.Get(h.armTopicKey(sub, rg, ns, name))
+	v, ok, err := store.GetAs[any](h.store, h.armTopicKey(sub, rg, ns, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/topics", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteTopicARM(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +543,12 @@ func (h *Handler) DeleteTopicARM(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespaceName")
 	name := chi.URLParam(r, "topicName")
 
-	if !h.store.Delete(h.armTopicKey(sub, rg, ns, name)) {
+	deleted, err := h.store.Remove(h.armTopicKey(sub, rg, ns, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.ServiceBus/namespaces/topics", name)
 		return
 	}
@@ -427,16 +559,19 @@ func (h *Handler) ListTopicsARM(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	ns := chi.URLParam(r, "namespaceName")
-	items := h.store.ListByPrefix("sb:armtopic:" + sub + ":" + rg + ":" + ns + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("sb:armtopic:" + sub + ":" + rg + ":" + ns + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 // --- Data-plane topic handlers (legacy) ---
 
 func (h *Handler) CreateTopic(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"name": chi.URLParam(r, "topicName"),
+	writeJSON(w, http.StatusCreated, map[string]interface{}{
+		"name":       chi.URLParam(r, "topicName"),
 		"properties": map[string]interface{}{"status": "Active"},
 	})
 }
@@ -452,7 +587,10 @@ func (h *Handler) PublishMessage(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Body string `json:"body"`
 	}
-	json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid message body: "+err.Error())
+		return
+	}
 
 	h.msgId++
 	msg := Message{
@@ -462,7 +600,9 @@ func (h *Handler) PublishMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	key := "sb:topic:" + ns + ":" + topic + ":" + msg.MessageId
-	h.store.Set(key, msg)
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(msg)
+	if err := h.store.Put(key, msg); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, msg)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -13,10 +14,19 @@ import (
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
+func newTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func newTestServer(t *testing.T) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
-	authorization.NewHandler(store.New()).Register(r)
+	authorization.NewHandler(newTestStore(t)).Register(r)
 	return r
 }
 
@@ -24,7 +34,9 @@ func do(t *testing.T, h http.Handler, method, path string, body interface{}) *ht
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
-		_ = json.NewEncoder(&buf).Encode(body)
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	req.Header.Set("Content-Type", "application/json")
@@ -134,7 +146,11 @@ func TestRoleAssignmentLifecycleAtResourceScope(t *testing.T) {
 
 func TestAuthorizationScopesThroughFullServer(t *testing.T) {
 	t.Setenv("SERVICES", "")
-	h := server.New().Handler()
+	srv, err := server.New(server.Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
 	scopes := []string{
 		"/subscriptions/00000000-0000-0000-0000-000000000000",
 		"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rbac-rg",
@@ -175,7 +191,7 @@ func TestAuthorizationScopesThroughFullServer(t *testing.T) {
 
 func TestAuthorizationMiddlewareBypassesFutureLiteralService(t *testing.T) {
 	r := chi.NewRouter()
-	authz := authorization.NewHandler(store.New())
+	authz := authorization.NewHandler(newTestStore(t))
 	r.Use(authz.Middleware)
 	r.Get("/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Fake/widgets/{widgetName}", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -200,7 +216,7 @@ func TestAuthorizationMiddlewareBypassesFutureLiteralService(t *testing.T) {
 
 func TestAuthorizationMiddlewareOnlyHandlesARMScopes(t *testing.T) {
 	r := chi.NewRouter()
-	r.Use(authorization.NewHandler(store.New()).Middleware)
+	r.Use(authorization.NewHandler(newTestStore(t)).Middleware)
 	// chi only runs middleware once at least one route is registered.
 	r.Get("/health", func(http.ResponseWriter, *http.Request) {})
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })

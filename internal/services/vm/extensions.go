@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -58,7 +59,11 @@ func (h *Handler) writeExtension(w http.ResponseWriter, r *http.Request, patch b
 	vmName := chi.URLParam(r, "vmName")
 	name := chi.URLParam(r, "extensionName")
 
-	vmRec, ok := h.getVM(sub, rg, vmName)
+	vmRec, ok, err := h.getVM(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", vmName)
 		return
@@ -70,12 +75,13 @@ func (h *Handler) writeExtension(w http.ResponseWriter, r *http.Request, patch b
 	}
 
 	key := extensionKey(sub, rg, vmName, name)
-	var existing map[string]interface{}
-	if v, ok := h.store.Get(key); ok {
-		existing = asMap(v)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
 	if patch {
-		if existing == nil {
+		if !exists {
 			azerr.NotFound(w, extensionType, name)
 			return
 		}
@@ -83,11 +89,15 @@ func (h *Handler) writeExtension(w http.ResponseWriter, r *http.Request, patch b
 	}
 
 	ext := buildExtension(sub, rg, vmName, name, input, existing, vmRec)
-	h.store.Set(key, ext)
-	if existing == nil {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(key, ext); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(extensionPublicView(ext))
+	status := http.StatusOK
+	if !exists {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, extensionPublicView(ext))
 }
 
 func (h *Handler) CreateOrUpdateExtension(w http.ResponseWriter, r *http.Request) {
@@ -104,12 +114,16 @@ func (h *Handler) GetExtension(w http.ResponseWriter, r *http.Request) {
 	vmName := chi.URLParam(r, "vmName")
 	name := chi.URLParam(r, "extensionName")
 
-	v, ok := h.store.Get(extensionKey(sub, rg, vmName, name))
+	ext, ok, err := store.GetAs[map[string]interface{}](h.store, extensionKey(sub, rg, vmName, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, extensionType, name)
 		return
 	}
-	json.NewEncoder(w).Encode(extensionPublicView(asMap(v)))
+	writeJSON(w, http.StatusOK, extensionPublicView(ext))
 }
 
 func (h *Handler) DeleteExtension(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +132,12 @@ func (h *Handler) DeleteExtension(w http.ResponseWriter, r *http.Request) {
 	vmName := chi.URLParam(r, "vmName")
 	name := chi.URLParam(r, "extensionName")
 
-	if !h.store.Delete(extensionKey(sub, rg, vmName, name)) {
+	deleted, err := h.store.Remove(extensionKey(sub, rg, vmName, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, extensionType, name)
 		return
 	}
@@ -130,16 +149,30 @@ func (h *Handler) ListExtensions(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	vmName := chi.URLParam(r, "vmName")
 
-	if !h.store.Exists(vmKey(sub, rg, vmName)) {
+	_, vmExists, err := h.store.Lookup(vmKey(sub, rg, vmName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !vmExists {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", vmName)
 		return
 	}
-	items := h.store.ListByPrefix(extensionKey(sub, rg, vmName, ""))
-	out := make([]interface{}, 0, len(items))
-	for _, item := range items {
-		if ext := asMap(item); ext != nil {
+	entries, err := h.store.Scan(extensionKey(sub, rg, vmName, ""))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	out := make([]interface{}, 0, len(entries))
+	for _, kv := range entries {
+		var ext map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &ext); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		if ext != nil {
 			out = append(out, extensionPublicView(ext))
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": out})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": out})
 }

@@ -1,7 +1,6 @@
 package apps
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -79,19 +78,28 @@ func (h *Handler) CreateOrUpdateJob(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	job := h.buildJobResponse(sub, rg, name, input)
 	k := h.jobKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, job)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, job); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(job)
+	writeJSON(w, job)
 }
 
 func (h *Handler) GetJob(w http.ResponseWriter, r *http.Request) {
@@ -99,12 +107,11 @@ func (h *Handler) GetJob(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	job, ok := h.getMap(w, h.jobKey(sub, rg, name), "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, job)
 }
 
 func (h *Handler) DeleteJob(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +119,12 @@ func (h *Handler) DeleteJob(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	if !h.store.Delete(h.jobKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.jobKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
@@ -122,8 +134,11 @@ func (h *Handler) DeleteJob(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListJobs(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("containerjob:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "containerjob:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) StartJob(w http.ResponseWriter, r *http.Request) {
@@ -131,25 +146,25 @@ func (h *Handler) StartJob(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	key := h.jobKey(sub, rg, name)
+	job, ok := h.getMap(w, key, "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
-		return
-	}
-
-	job, ok := v.(map[string]interface{})
-	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
 
 	props, _ := job["properties"].(map[string]interface{})
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	props["provisioningState"] = "Running"
 	job["properties"] = props
-	h.store.Set(h.jobKey(sub, rg, name), job)
+	if err := h.store.Put(key, job); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(job)
+	writeJSON(w, job)
 }
 
 func (h *Handler) StopJob(w http.ResponseWriter, r *http.Request) {
@@ -157,31 +172,34 @@ func (h *Handler) StopJob(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	key := h.jobKey(sub, rg, name)
+	job, ok := h.getMap(w, key, "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
-		return
-	}
-
-	job, ok := v.(map[string]interface{})
-	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
 
 	props, _ := job["properties"].(map[string]interface{})
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	props["provisioningState"] = "Stopped"
 	job["properties"] = props
-	h.store.Set(h.jobKey(sub, rg, name), job)
+	if err := h.store.Put(key, job); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(job)
+	writeJSON(w, job)
 }
 
 func (h *Handler) ListJobsBySubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("containerjob:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "containerjob:"+sub+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListSecrets(w http.ResponseWriter, r *http.Request) {
@@ -189,13 +207,11 @@ func (h *Handler) ListSecrets(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	job, ok := h.getMap(w, h.jobKey(sub, rg, name), "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
 
-	job := v.(map[string]interface{})
 	props, _ := job["properties"].(map[string]interface{})
 	config, _ := props["configuration"].(map[string]interface{})
 	secrets, _ := config["secrets"].([]interface{})
@@ -208,7 +224,7 @@ func (h *Handler) ListSecrets(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": secretList})
+	writeJSON(w, map[string]interface{}{"value": secretList})
 }
 
 func (h *Handler) UpdateJob(w http.ResponseWriter, r *http.Request) {
@@ -216,16 +232,16 @@ func (h *Handler) UpdateJob(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	key := h.jobKey(sub, rg, name)
+	job, ok := h.getMap(w, key, "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
 
 	var patch map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&patch)
-
-	job := v.(map[string]interface{})
+	if !decodeOptionalJSON(w, r, &patch) {
+		return
+	}
 
 	if tags, ok := patch["tags"].(map[string]interface{}); ok {
 		job["tags"] = tags
@@ -234,16 +250,22 @@ func (h *Handler) UpdateJob(w http.ResponseWriter, r *http.Request) {
 		job["identity"] = identity
 	}
 	if props, ok := patch["properties"].(map[string]interface{}); ok {
-		jobProps := job["properties"].(map[string]interface{})
+		jobProps, _ := job["properties"].(map[string]interface{})
+		if jobProps == nil {
+			jobProps = map[string]interface{}{}
+		}
 		for k, v := range props {
 			jobProps[k] = v
 		}
 		job["properties"] = jobProps
 	}
 
-	h.store.Set(h.jobKey(sub, rg, name), job)
+	if err := h.store.Put(key, job); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(job)
+	writeJSON(w, job)
 }
 
 func (h *Handler) GetDetector(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +276,7 @@ func (h *Handler) GetDetector(w http.ResponseWriter, r *http.Request) {
 
 	id := "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.App/jobs/" + name + "/detectors/" + detectorName
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"id":   id,
 		"name": detectorName,
 		"type": "Microsoft.App/jobs/detectors",
@@ -282,7 +304,7 @@ func (h *Handler) ListDetectors(w http.ResponseWriter, r *http.Request) {
 
 	id := "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.App/jobs/" + name
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"value": []map[string]interface{}{
 			{
 				"id":   id + "/detectors/containerappjobnetworkIO",
@@ -298,12 +320,11 @@ func (h *Handler) ProxyGet(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	job, ok := h.getMap(w, h.jobKey(sub, rg, name), "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, job)
 }
 
 func (h *Handler) StopExecution(w http.ResponseWriter, r *http.Request) {
@@ -311,20 +332,25 @@ func (h *Handler) StopExecution(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	key := h.jobKey(sub, rg, name)
+	job, ok := h.getMap(w, key, "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
 
-	job := v.(map[string]interface{})
-	props := job["properties"].(map[string]interface{})
+	props, _ := job["properties"].(map[string]interface{})
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	props["provisioningState"] = "Stopped"
 	job["properties"] = props
-	h.store.Set(h.jobKey(sub, rg, name), job)
+	if err := h.store.Put(key, job); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(job)
+	writeJSON(w, job)
 }
 
 func (h *Handler) StopMultipleExecutions(w http.ResponseWriter, r *http.Request) {
@@ -332,20 +358,25 @@ func (h *Handler) StopMultipleExecutions(w http.ResponseWriter, r *http.Request)
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.jobKey(sub, rg, name))
+	key := h.jobKey(sub, rg, name)
+	job, ok := h.getMap(w, key, "Microsoft.App/jobs", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/jobs", name)
 		return
 	}
 
-	job := v.(map[string]interface{})
-	props := job["properties"].(map[string]interface{})
+	props, _ := job["properties"].(map[string]interface{})
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	props["provisioningState"] = "Stopped"
 	job["properties"] = props
-	h.store.Set(h.jobKey(sub, rg, name), job)
+	if err := h.store.Put(key, job); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"value": []interface{}{job},
 	})
 }

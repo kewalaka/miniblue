@@ -5,7 +5,7 @@ import (
 )
 
 func TestCosmosDBFullDocument(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/cosmosdb/myaccount/dbs/mydb/colls/users/docs"
 
@@ -26,7 +26,7 @@ func TestCosmosDBFullDocument(t *testing.T) {
 }
 
 func TestCosmosDBReplace(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/cosmosdb/myaccount/dbs/mydb/colls/users/docs"
 
@@ -47,7 +47,7 @@ func TestCosmosDBReplace(t *testing.T) {
 }
 
 func TestCosmosDBDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/cosmosdb/myaccount/dbs/mydb/colls/users/docs"
 

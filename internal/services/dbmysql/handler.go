@@ -3,7 +3,9 @@ package dbmysql
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -87,7 +89,11 @@ func execDDL(stmt string) error {
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			log.Printf("dbmysql: close admin db: %v", closeErr)
+		}
+	}()
 	_, err = db.Exec(stmt)
 	return err
 }
@@ -97,10 +103,46 @@ func dbExists(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			log.Printf("dbmysql: close admin db: %v", closeErr)
+		}
+	}()
 	var exists bool
 	err = db.QueryRow("SELECT EXISTS(SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?)", name).Scan(&exists)
 	return exists, err
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("dbmysql: failed to write JSON response: %v", err)
+	}
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid request body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (h *Handler) scanValues(w http.ResponseWriter, prefix string) ([]interface{}, bool) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		azerr.Write(w, err)
+		return nil, false
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return nil, false
+		}
+		items = append(items, item)
+	}
+	return items, true
 }
 
 func buildServerResponse(sub, rg, name string, input map[string]interface{}) map[string]interface{} {
@@ -183,19 +225,28 @@ func (h *Handler) CreateOrUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	srv := buildServerResponse(sub, rg, name, input)
 	k := h.serverKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, srv)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, srv); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(srv)
+	writeJSON(w, srv)
 }
 
 func (h *Handler) GetServer(w http.ResponseWriter, r *http.Request) {
@@ -203,12 +254,16 @@ func (h *Handler) GetServer(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "serverName")
 
-	v, ok := h.store.Get(h.serverKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.serverKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.DBforMySQL/flexibleServers", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) DeleteServer(w http.ResponseWriter, r *http.Request) {
@@ -217,34 +272,54 @@ func (h *Handler) DeleteServer(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "serverName")
 
 	k := h.serverKey(sub, rg, name)
-	if !h.store.Delete(k) {
+	removed, err := h.store.Remove(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.DBforMySQL/flexibleServers", name)
 		return
 	}
 
+	prefix := h.dbKey(sub, rg, name, "")
 	if mysqlURL() != "" {
-		prefix := h.dbKey(sub, rg, name, "")
-		items := h.store.ListByPrefix(prefix)
-		for _, item := range items {
-			if db, ok := item.(map[string]interface{}); ok {
-				if dbName, ok := db["name"].(string); ok {
-					if err := execDDL(fmt.Sprintf("DROP DATABASE IF EXISTS %s", quoteIdent(dbName))); err != nil {
-						log.Printf("dbmysql: warning: failed to drop database %s: %v", dbName, err)
-					}
+		kvs, err := h.store.Scan(prefix)
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		for _, kv := range kvs {
+			var db struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(kv.Value, &db); err != nil {
+				azerr.Write(w, err)
+				return
+			}
+			if db.Name != "" {
+				if err := execDDL(fmt.Sprintf("DROP DATABASE IF EXISTS %s", quoteIdent(db.Name))); err != nil {
+					log.Printf("dbmysql: warning: failed to drop database %s: %v", db.Name, err)
 				}
 			}
 		}
 	}
 
-	h.store.DeleteByPrefix(h.dbKey(sub, rg, name, ""))
+	if _, err := h.store.RemovePrefix(prefix); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
 func (h *Handler) ListServers(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("dbmysql:server:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "dbmysql:server:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateDatabase(w http.ResponseWriter, r *http.Request) {
@@ -258,16 +333,27 @@ func (h *Handler) CreateOrUpdateDatabase(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if !h.store.Exists(h.serverKey(sub, rg, server)) {
+	_, serverExists, err := h.store.Lookup(h.serverKey(sub, rg, server))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !serverExists {
 		azerr.NotFound(w, "Microsoft.DBforMySQL/flexibleServers", server)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	k := h.dbKey(sub, rg, server, dbName)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if mysqlURL() != "" && !exists {
 		already, err := dbExists(dbName)
@@ -284,14 +370,17 @@ func (h *Handler) CreateOrUpdateDatabase(w http.ResponseWriter, r *http.Request)
 	}
 
 	db := buildDatabaseResponse(sub, rg, server, dbName, input)
-	h.store.Set(k, db)
+	if err := h.store.Put(k, db); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(db)
+	writeJSON(w, db)
 }
 
 func (h *Handler) GetDatabase(w http.ResponseWriter, r *http.Request) {
@@ -300,12 +389,16 @@ func (h *Handler) GetDatabase(w http.ResponseWriter, r *http.Request) {
 	server := chi.URLParam(r, "serverName")
 	dbName := chi.URLParam(r, "dbName")
 
-	v, ok := h.store.Get(h.dbKey(sub, rg, server, dbName))
+	v, ok, err := store.GetAs[any](h.store, h.dbKey(sub, rg, server, dbName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.DBforMySQL/flexibleServers/databases", dbName)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
@@ -315,7 +408,12 @@ func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
 	dbName := chi.URLParam(r, "dbName")
 
 	k := h.dbKey(sub, rg, server, dbName)
-	if !h.store.Delete(k) {
+	removed, err := h.store.Remove(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.DBforMySQL/flexibleServers/databases", dbName)
 		return
 	}
@@ -333,8 +431,11 @@ func (h *Handler) ListDatabases(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	server := chi.URLParam(r, "serverName")
-	items := h.store.ListByPrefix(h.dbKey(sub, rg, server, ""))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, h.dbKey(sub, rg, server, ""))
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func quoteIdent(s string) string {

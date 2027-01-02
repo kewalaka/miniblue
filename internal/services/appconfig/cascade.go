@@ -1,8 +1,14 @@
 package appconfig
 
-import "github.com/kewalaka/miniblue/internal/store"
+import (
+	"log"
+
+	"github.com/kewalaka/miniblue/internal/store"
+)
 
 // CleanupRG removes the App Configuration stores of a resource group.
 func CleanupRG(s *store.Store, sub, rg string) {
-	s.DeleteByPrefix("appconfig:store:" + sub + ":" + rg + ":")
+	if _, err := s.RemovePrefix("appconfig:store:" + sub + ":" + rg + ":"); err != nil {
+		log.Printf("[appconfig] cleanup rg %s/%s: %v", sub, rg, err)
+	}
 }

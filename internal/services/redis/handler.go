@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +22,37 @@ type Handler struct {
 
 func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("redis write response: %v", err)
+	}
+}
+
+func (h *Handler) scanItems(prefix string) ([]any, error) {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(entries))
+	for _, kv := range entries {
+		var item any
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -64,7 +96,9 @@ func checkRedisConnectivity(host, port string) bool {
 	if err != nil {
 		return false
 	}
-	conn.Close()
+	if err := conn.Close(); err != nil {
+		log.Printf("redis connectivity close: %v", err)
+	}
 	return true
 }
 
@@ -136,15 +170,21 @@ func (h *Handler) CreateOrUpdateCache(w http.ResponseWriter, r *http.Request) {
 
 	cache := buildCacheResponse(sub, rg, name, host, port, input)
 	k := h.cacheKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, cache)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(cache)
+	if err := h.store.Put(k, cache); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, cache)
 }
 
 func (h *Handler) GetCache(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +192,16 @@ func (h *Handler) GetCache(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "cacheName")
 
-	v, ok := h.store.Get(h.cacheKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.cacheKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Cache/redis", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteCache(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +209,12 @@ func (h *Handler) DeleteCache(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "cacheName")
 
-	if !h.store.Delete(h.cacheKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.cacheKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Cache/redis", name)
 		return
 	}
@@ -175,8 +224,12 @@ func (h *Handler) DeleteCache(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListCaches(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("redis:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("redis:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
@@ -184,12 +237,17 @@ func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "cacheName")
 
-	if !h.store.Exists(h.cacheKey(sub, rg, name)) {
+	_, exists, err := h.store.Lookup(h.cacheKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "Microsoft.Cache/redis", name)
 		return
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"primaryKey":   "miniblue-redis-key",
 		"secondaryKey": "miniblue-redis-key-2",
 	})

@@ -2,6 +2,9 @@ package nsg
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -40,8 +43,12 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) ListNSGsInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("nsg:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("nsg:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) nsgKey(sub, rg, name string) string {
@@ -168,16 +175,21 @@ func buildRuleResponse(sub, rg, nsgName, ruleName string, input map[string]inter
 	}
 }
 
-func (h *Handler) replaceRules(sub, rg, nsgName string, inline []interface{}) {
-	h.store.DeleteByPrefix(h.ruleKey(sub, rg, nsgName, ""))
+func (h *Handler) replaceRules(sub, rg, nsgName string, inline []interface{}) error {
+	if _, err := h.store.RemovePrefix(h.ruleKey(sub, rg, nsgName, "")); err != nil {
+		return err
+	}
 	for _, item := range inline {
 		rule, _ := item.(map[string]interface{})
 		ruleName, _ := rule["name"].(string)
 		if ruleName == "" {
 			continue
 		}
-		h.store.Set(h.ruleKey(sub, rg, nsgName, ruleName), buildRuleResponse(sub, rg, nsgName, ruleName, rule))
+		if err := h.store.Put(h.ruleKey(sub, rg, nsgName, ruleName), buildRuleResponse(sub, rg, nsgName, ruleName, rule)); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
@@ -186,28 +198,44 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "nsgName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	k := h.nsgKey(sub, rg, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	// Inline securityRules in an NSG PUT replace the whole rule set; omitting the field keeps existing rules.
 	if props, _ := input["properties"].(map[string]interface{}); props != nil {
 		if inline, ok := props["securityRules"].([]interface{}); ok {
-			h.replaceRules(sub, rg, name, inline)
+			if err := h.replaceRules(sub, rg, name, inline); err != nil {
+				azerr.Write(w, err)
+				return
+			}
 		}
 	}
 
-	rules := h.store.ListByPrefix(h.ruleKey(sub, rg, name, ""))
-	nsgResp := buildNSGResponse(sub, rg, name, input, rules)
-	h.store.Set(k, nsgResp)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	rules, err := h.scanItems(h.ruleKey(sub, rg, name, ""))
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(nsgResp)
+	nsgResp := buildNSGResponse(sub, rg, name, input, rules)
+	if err := h.store.Put(k, nsgResp); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, nsgResp)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -215,25 +243,29 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "nsgName")
 
-	v, ok := h.store.Get(h.nsgKey(sub, rg, name))
+	nsg, ok, err := store.GetAs[map[string]interface{}](h.store, h.nsgKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/networkSecurityGroups", name)
 		return
 	}
 
-	if nsg, ok := v.(map[string]interface{}); ok {
-		ruleItems := h.store.ListByPrefix(h.ruleKey(sub, rg, name, ""))
-		if props, ok := nsg["properties"].(map[string]interface{}); ok {
-			if len(ruleItems) > 0 {
-				props["securityRules"] = ruleItems
-			} else {
-				props["securityRules"] = []interface{}{}
-			}
-		}
-		json.NewEncoder(w).Encode(nsg)
+	ruleItems, err := h.scanItems(h.ruleKey(sub, rg, name, ""))
+	if err != nil {
+		azerr.Write(w, err)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	if props, ok := nsg["properties"].(map[string]interface{}); ok {
+		if len(ruleItems) > 0 {
+			props["securityRules"] = ruleItems
+		} else {
+			props["securityRules"] = []interface{}{}
+		}
+	}
+	writeJSON(w, http.StatusOK, nsg)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -241,19 +273,31 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "nsgName")
 
-	if !h.store.Delete(h.nsgKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.nsgKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/networkSecurityGroups", name)
 		return
 	}
-	h.store.DeleteByPrefix(h.ruleKey(sub, rg, name, ""))
+	if _, err := h.store.RemovePrefix(h.ruleKey(sub, rg, name, "")); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
 func (h *Handler) ListNSGs(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("nsg:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("nsg:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateRule(w http.ResponseWriter, r *http.Request) {
@@ -262,25 +306,39 @@ func (h *Handler) CreateOrUpdateRule(w http.ResponseWriter, r *http.Request) {
 	nsgName := chi.URLParam(r, "nsgName")
 	ruleName := chi.URLParam(r, "ruleName")
 
-	if !h.store.Exists(h.nsgKey(sub, rg, nsgName)) {
+	_, nsgExists, err := h.store.Lookup(h.nsgKey(sub, rg, nsgName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !nsgExists {
 		azerr.NotFound(w, "Microsoft.Network/networkSecurityGroups", nsgName)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	rule := buildRuleResponse(sub, rg, nsgName, ruleName, input)
 	k := h.ruleKey(sub, rg, nsgName, ruleName)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, rule)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(rule)
+	if err := h.store.Put(k, rule); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, rule)
 }
 
 func (h *Handler) GetRule(w http.ResponseWriter, r *http.Request) {
@@ -289,12 +347,16 @@ func (h *Handler) GetRule(w http.ResponseWriter, r *http.Request) {
 	nsgName := chi.URLParam(r, "nsgName")
 	ruleName := chi.URLParam(r, "ruleName")
 
-	v, ok := h.store.Get(h.ruleKey(sub, rg, nsgName, ruleName))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.ruleKey(sub, rg, nsgName, ruleName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/networkSecurityGroups/securityRules", ruleName)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteRule(w http.ResponseWriter, r *http.Request) {
@@ -303,7 +365,12 @@ func (h *Handler) DeleteRule(w http.ResponseWriter, r *http.Request) {
 	nsgName := chi.URLParam(r, "nsgName")
 	ruleName := chi.URLParam(r, "ruleName")
 
-	if !h.store.Delete(h.ruleKey(sub, rg, nsgName, ruleName)) {
+	deleted, err := h.store.Remove(h.ruleKey(sub, rg, nsgName, ruleName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/networkSecurityGroups/securityRules", ruleName)
 		return
 	}
@@ -314,6 +381,41 @@ func (h *Handler) ListRules(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	nsgName := chi.URLParam(r, "nsgName")
-	items := h.store.ListByPrefix(h.ruleKey(sub, rg, nsgName, ""))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems(h.ruleKey(sub, rg, nsgName, ""))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
+}
+
+func (h *Handler) scanItems(prefix string) ([]interface{}, error) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("nsg: write response: %v", err)
+	}
 }

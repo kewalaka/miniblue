@@ -3,7 +3,10 @@ package networkinterfaces
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -283,15 +286,22 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "networkInterfaceName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 	if input == nil {
 		input = map[string]interface{}{}
 	}
 
 	k := h.key(sub, rg, name)
-	existing, exists := h.store.Get(k)
-	nic := buildResponse(sub, rg, name, input, asMap(existing))
-	if err := h.store.Set(k, nic); err != nil {
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	nic := buildResponse(sub, rg, name, input, existing)
+	if err := h.store.Put(k, nic); err != nil {
 		azerr.Write(w, err)
 		return
 	}
@@ -300,12 +310,11 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	status := http.StatusCreated
 	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+		status = http.StatusOK
 	}
-	json.NewEncoder(w).Encode(nic)
+	writeJSON(w, status, nic)
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
@@ -314,21 +323,27 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "networkInterfaceName")
 
 	k := h.key(sub, rg, name)
-	existing, ok := h.store.Get(k)
+	existingMap, ok, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/networkInterfaces", name)
 		return
 	}
 
 	var patch map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&patch)
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 	if patch == nil {
 		patch = map[string]interface{}{}
 	}
 
-	existingMap := asMap(existing)
 	nic := buildResponse(sub, rg, name, mergePatch(existingMap, patch), existingMap)
-	if err := h.store.Set(k, nic); err != nil {
+	if err := h.store.Put(k, nic); err != nil {
 		azerr.Write(w, err)
 		return
 	}
@@ -337,7 +352,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	json.NewEncoder(w).Encode(nic)
+	writeJSON(w, http.StatusOK, nic)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -345,12 +360,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "networkInterfaceName")
 
-	v, ok := h.store.Get(h.key(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/networkInterfaces", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -358,7 +377,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "networkInterfaceName")
 
-	if !h.store.Delete(h.key(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/networkInterfaces", name)
 		return
 	}
@@ -372,14 +396,22 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("nic:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("nic:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("nic:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("nic:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func reference(id string) map[string]interface{} {
@@ -429,11 +461,42 @@ func (h *Handler) saveMaps(items []keyedResource) error {
 		if bytes.Equal(updated, item.orig) {
 			continue
 		}
-		if err := h.store.Set(item.key, item.val); err != nil {
+		if err := h.store.Put(item.key, item.val); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (h *Handler) scanItems(prefix string) ([]interface{}, error) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("networkinterfaces: write response: %v", err)
+	}
 }
 
 func (h *Handler) refreshReferences(sub, rg string) error {

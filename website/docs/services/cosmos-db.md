@@ -175,4 +175,4 @@ curl -s "${BASE}" | jq '._count'
 - No partition key support
 - No indexing or stored procedures
 - Cosmos DB Mongo, Cassandra, and Gremlin wire protocols are not implemented
-- miniblue stores documents in memory by default, so they are lost on restart unless you enable `PERSISTENCE=1` or configure `DATABASE_URL`
+- Documents persist to `MINIBLUE_STATE_FILE` on every write

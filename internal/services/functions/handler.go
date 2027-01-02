@@ -2,6 +2,9 @@ package functions
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -42,6 +45,12 @@ func (h *Handler) Register(r chi.Router) {
 	})
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[functions] failed to write JSON response: %v", err)
+	}
+}
+
 func (h *Handler) key(sub, rg, name string) string {
 	return "func:" + sub + ":" + rg + ":" + name
 }
@@ -52,7 +61,10 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 
 	var fn FunctionApp
-	json.NewDecoder(r.Body).Decode(&fn)
+	if err := json.NewDecoder(r.Body).Decode(&fn); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid request body: "+err.Error())
+		return
+	}
 	fn.ID = "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name
 	fn.Name = name
 	fn.Type = "Microsoft.Web/sites"
@@ -63,15 +75,22 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	fn.Properties.Enabled = true
 
 	k := h.key(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, fn)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, fn); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(fn)
+	writeJSON(w, fn)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -79,12 +98,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.key(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +115,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	if !h.store.Delete(h.key(sub, rg, name)) {
+	removed, err := h.store.Remove(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.Web/sites", name)
 		return
 	}
@@ -102,6 +130,19 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("func:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	kvs, err := h.store.Scan("func:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }

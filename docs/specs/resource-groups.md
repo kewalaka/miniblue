@@ -59,7 +59,7 @@ Ordered by value.
 - Location is immutable once the group exists. A PUT that changes it fails; it is not a silent update.
 - A list of resource groups has no defined order. Assert sets, never positions.
 - `GET .../resources` must include resources in the group regardless of which service owns them. An empty list is a visible bug, not a safe default.
-- After a restart with `PERSISTENCE=1`, stored values come back as generic JSON. Any handler that type-asserts a stored struct breaks (the PATCH panic above).
+- Stored values round-trip through JSON in `store.Store`. Any handler that assumes an in-memory Go struct without JSON unmarshaling breaks across reads.
 - Long-running-operation pollers wait for the group to be gone. A 202 whose `Location` never completes hangs them; a synchronous 200 is the safe shape for a single-process emulator.
 
 ## Dropped

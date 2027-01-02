@@ -9,7 +9,7 @@ import (
 // bug report: PUT and GET on /resourceGroups/<name> (camelCase) must return
 // the same status as the lowercase path.
 func TestARMCaseInsensitive_ResourceGroup(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -39,7 +39,7 @@ func TestARMCaseInsensitive_ResourceGroup(t *testing.T) {
 // path continues to function and that responses for it use lowercase
 // `resourcegroups`.
 func TestARMCaseInsensitive_LowercaseStillWorks(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -57,7 +57,7 @@ func TestARMCaseInsensitive_LowercaseStillWorks(t *testing.T) {
 // TestARMCaseInsensitive_ProvidersList ensures the providers list endpoint
 // works regardless of casing.
 func TestARMCaseInsensitive_ProvidersList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -74,7 +74,7 @@ func TestARMCaseInsensitive_ProvidersList(t *testing.T) {
 // TestARMCaseInsensitive_VirtualNetwork covers the full nested-provider path
 // pulled from the acceptance criteria.
 func TestARMCaseInsensitive_VirtualNetwork(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -106,7 +106,7 @@ func TestARMCaseInsensitive_VirtualNetwork(t *testing.T) {
 
 // TestARMCaseInsensitive_DnsZone — also from the acceptance criteria.
 func TestARMCaseInsensitive_DnsZone(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -131,7 +131,7 @@ func TestARMCaseInsensitive_DnsZone(t *testing.T) {
 // TestARMCaseInsensitive_MixedRandomCase exercises a deliberately wonky
 // casing mix to prove segment-level case-insensitivity is fully generic.
 func TestARMCaseInsensitive_MixedRandomCase(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -155,7 +155,7 @@ func TestARMCaseInsensitive_MixedRandomCase(t *testing.T) {
 // standard `{"error":{"code":"InvalidResourceType",...}}` body that
 // terraform's azurerm provider relies on.
 func TestARMNotFound_JSONEnvelope(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	sub := "00000000-0000-0000-0000-000000000000"
 
@@ -182,7 +182,7 @@ func TestARMNotFound_JSONEnvelope(t *testing.T) {
 // casings and dispatches back into the router) and the Docker-backed vm.
 
 func TestARMCaseInsensitive_UpstreamResourceGroups(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/"
 
@@ -234,7 +234,7 @@ func TestARMCaseInsensitive_UpstreamVM(t *testing.T) {
 }
 
 func TestARMCaseInsensitive_DeploymentDispatch(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/"
 

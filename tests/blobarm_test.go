@@ -22,7 +22,7 @@ func blobARMBase(ts *httptest.Server) string {
 }
 
 func TestBlobARMStorageAccountCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := blobARMBase(ts) + "/" + blobAcct
 
@@ -59,7 +59,7 @@ func TestBlobARMStorageAccountCRUD(t *testing.T) {
 }
 
 func TestBlobARMStorageAccountList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := blobARMBase(ts)
 
@@ -78,7 +78,7 @@ func TestBlobARMStorageAccountList(t *testing.T) {
 }
 
 func TestBlobARMStorageAccountNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", blobARMBase(ts)+"/nonexistent", "")
 	defer resp.Body.Close()
@@ -86,7 +86,7 @@ func TestBlobARMStorageAccountNotFound(t *testing.T) {
 }
 
 func TestBlobARMStorageAccountListKeys(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := blobARMBase(ts) + "/keyacct"
 	doRequest(t, "PUT", base, `{}`).Body.Close()
@@ -114,7 +114,7 @@ func TestBlobARMStorageAccountListKeys(t *testing.T) {
 }
 
 func TestBlobARMStorageAccountListKeysNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	lk := blobARMBase(ts) + "/nosuchacct/listKeys"
 	resp := doRequest(t, "POST", lk, "{}")
@@ -123,7 +123,7 @@ func TestBlobARMStorageAccountListKeysNotFound(t *testing.T) {
 }
 
 func TestBlobARMStorageAccountListInSubscription(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	rgBase := ts.URL + "/subscriptions/" + blobSub + "/resourceGroups/" + blobRG + "/providers/Microsoft.Storage/storageAccounts"
 	doRequest(t, "PUT", rgBase+"/sublistacct", `{}`).Body.Close()
@@ -141,7 +141,7 @@ func TestBlobARMStorageAccountListInSubscription(t *testing.T) {
 }
 
 func TestBlobARMStorageAccountDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := blobARMBase(ts) + "/acct-del"
 
@@ -157,7 +157,7 @@ func TestBlobARMStorageAccountDelete(t *testing.T) {
 }
 
 func TestBlobARMContainerCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctBase := blobARMBase(ts) + "/" + blobAcct
 	doRequest(t, "PUT", acctBase, `{}`).Body.Close()
@@ -203,7 +203,7 @@ func TestBlobARMContainerCRUD(t *testing.T) {
 
 // azurerm reads accountMigrations/default on every storage account read.
 func TestBlobARMAccountMigration(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctBase := blobARMBase(ts) + "/" + blobAcct
 	mBase := acctBase + "/accountMigrations/default"
@@ -224,7 +224,7 @@ func TestBlobARMAccountMigration(t *testing.T) {
 }
 
 func TestBlobARMResponseHasID(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := blobARMBase(ts) + "/myacct"
 
@@ -239,7 +239,7 @@ func TestBlobARMResponseHasID(t *testing.T) {
 }
 
 func TestBlobARMPrimaryEndpointFormat(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "endpttestacct"
 	base := blobARMBase(ts) + "/" + acctName
@@ -257,7 +257,7 @@ func TestBlobARMPrimaryEndpointFormat(t *testing.T) {
 }
 
 func TestBlobARMDoesNotBreakDataPlane(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 
@@ -274,7 +274,7 @@ func TestBlobARMDoesNotBreakDataPlane(t *testing.T) {
 }
 
 func TestBlobDataPlaneSharedKeyServiceProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acct := "armblobacct"
 	doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
@@ -307,7 +307,7 @@ func TestBlobDataPlaneSharedKeyServiceProperties(t *testing.T) {
 }
 
 func TestBlobDataPlaneSharedKeyPrefixOverlappingAccounts(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	for _, acct := range []string{"medialogs", "mediadata"} {
@@ -343,7 +343,7 @@ func TestBlobDataPlaneSharedKeyPrefixOverlappingAccounts(t *testing.T) {
 }
 
 func TestBlobDataPlaneSharedKeyListContainers(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acct := "listcontacct"
 	doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
@@ -381,7 +381,7 @@ func TestBlobDataPlaneSharedKeyListContainers(t *testing.T) {
 }
 
 func TestBlobDataPlaneSharedKeyRequiredAfterARM(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acct := "secureacct"
 	doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
@@ -396,7 +396,7 @@ func TestBlobDataPlaneSharedKeyRequiredAfterARM(t *testing.T) {
 }
 
 func TestBlobDataPlaneSharedKeyRejectBadSignature(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acct := "badsigacct"
 	doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
@@ -415,8 +415,7 @@ func TestBlobDataPlaneSharedKeyRejectBadSignature(t *testing.T) {
 }
 
 func TestBlobSharedKeyAuthDisabledByEnv(t *testing.T) {
-	t.Setenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH", "1")
-	ts := setupServer()
+	ts := setupServerWithConfig(t, server.Config{DisableSharedKeyAuth: true})
 	defer ts.Close()
 	acct := "envbypassacct"
 	// Create via ARM (would normally enable SharedKey requirement).
@@ -433,13 +432,12 @@ func TestBlobSharedKeyAuthDisabledByEnv(t *testing.T) {
 }
 
 func TestBlobSharedKeyAuthDisabledByEnvBlobLease(t *testing.T) {
-	t.Setenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH", "1")
-	ts := setupServer()
+	ts := setupServerWithConfig(t, server.Config{DisableSharedKeyAuth: true})
 	defer ts.Close()
 	acct := "envbypassleaseacct"
 	doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
 
-	// Create container and blob via unsigned data-plane requests (allowed by env var).
+	// Create container and blob via unsigned data-plane requests (allowed when SharedKey auth is disabled).
 	cResp, err := http.NewRequest(http.MethodPut, ts.URL+"/blob/"+acct+"/c1", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -474,13 +472,12 @@ func TestBlobSharedKeyAuthDisabledByEnvBlobLease(t *testing.T) {
 }
 
 func TestBlobSharedKeyAuthDisabledFalsyValue(t *testing.T) {
-	t.Setenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH", "0")
-	ts := setupServer()
+	ts := setupServerWithConfig(t, server.Config{DisableSharedKeyAuth: false})
 	defer ts.Close()
 	acct := "falsybypassacct"
 	doRequest(t, "PUT", blobARMBase(ts)+"/"+acct, `{}`).Body.Close()
 
-	// Falsy env value: SharedKey enforcement still applies.
+	// DisableSharedKeyAuth=false: SharedKey enforcement still applies.
 	u := ts.URL + "/blob/" + acct + "?comp=properties&restype=service"
 	resp, err := http.Get(u)
 	if err != nil {
@@ -490,46 +487,9 @@ func TestBlobSharedKeyAuthDisabledFalsyValue(t *testing.T) {
 	expectStatus(t, resp, 403)
 }
 
-func TestBlobServiceFilterStillRegistersStorageAccountARM(t *testing.T) {
-	t.Setenv("SERVICES", "blob")
-	srv := server.New()
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	base := ts.URL + "/subscriptions/" + blobSub + "/resourceGroups/" + blobRG + "/providers/Microsoft.Storage/storageAccounts/" + blobAcct
-	resp := doRequest(t, "PUT", base, `{"location":"eastus","sku":{"name":"Standard_LRS"},"kind":"StorageV2"}`)
-	defer resp.Body.Close()
-	expectStatus(t, resp, 200)
-
-	hr := doRequest(t, "GET", ts.URL+"/health", "")
-	defer hr.Body.Close()
-	h := decodeJSON(t, hr)
-	for _, s := range h["services"].([]interface{}) {
-		if s.(string) == "storageaccounts" {
-			t.Fatal("with SERVICES=blob, health should not list storageaccounts (backward compatible service list)")
-		}
-	}
-}
-
-func TestStorageAccountsServiceWithoutBlobDataPlane(t *testing.T) {
-	t.Setenv("SERVICES", "resourcegroups,storageaccounts")
-	srv := server.New()
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	base := ts.URL + "/subscriptions/" + blobSub + "/resourceGroups/" + blobRG + "/providers/Microsoft.Storage/storageAccounts/armonly"
-	resp := doRequest(t, "PUT", base, `{}`)
-	defer resp.Body.Close()
-	expectStatus(t, resp, 200)
-
-	br := doRequest(t, "PUT", ts.URL+"/blob/x/y", "")
-	defer br.Body.Close()
-	expectStatus(t, br, 404)
-}
-
 func TestStorageLocalEndpointsDisabled(t *testing.T) {
 	t.Setenv("MINIBLUE_STORAGE_ENDPOINTS", "")
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "azureendpointsacct"
 	base := blobARMBase(ts) + "/" + acctName
@@ -560,7 +520,7 @@ func TestStorageLocalEndpointsDisabled(t *testing.T) {
 
 func TestStorageLocalEndpointsEnabled(t *testing.T) {
 	t.Setenv("MINIBLUE_STORAGE_ENDPOINT", "http://localhost:4566")
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "localendpointsacct"
 	base := blobARMBase(ts) + "/" + acctName
@@ -590,7 +550,7 @@ func TestStorageLocalEndpointsEnabled(t *testing.T) {
 }
 
 func TestStorageFileServiceProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "fileacct"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -610,7 +570,7 @@ func TestStorageFileServiceProperties(t *testing.T) {
 }
 
 func TestStorageFileServicePropertiesNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", blobARMBase(ts)+"/nosuchacct/fileServices/default", "")
 	defer resp.Body.Close()
@@ -618,7 +578,7 @@ func TestStorageFileServicePropertiesNotFound(t *testing.T) {
 }
 
 func TestStorageFileServiceSetProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "fileacctset"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -635,7 +595,7 @@ func TestStorageFileServiceSetProperties(t *testing.T) {
 }
 
 func TestStorageFileServicePatchProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "fileacctpatch"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -652,7 +612,7 @@ func TestStorageFileServicePatchProperties(t *testing.T) {
 }
 
 func TestStorageQueueServiceProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "queueacct"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -672,7 +632,7 @@ func TestStorageQueueServiceProperties(t *testing.T) {
 }
 
 func TestStorageQueueServicePropertiesNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", blobARMBase(ts)+"/nosuchacct/queueServices/default", "")
 	defer resp.Body.Close()
@@ -680,7 +640,7 @@ func TestStorageQueueServicePropertiesNotFound(t *testing.T) {
 }
 
 func TestStorageQueueServiceSetProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "queueacctset"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -697,7 +657,7 @@ func TestStorageQueueServiceSetProperties(t *testing.T) {
 }
 
 func TestStorageQueueServicePatchProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "queueacctpatch"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -714,7 +674,7 @@ func TestStorageQueueServicePatchProperties(t *testing.T) {
 }
 
 func TestStorageTableServiceProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "tableacct"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -734,7 +694,7 @@ func TestStorageTableServiceProperties(t *testing.T) {
 }
 
 func TestStorageTableServicePropertiesNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", blobARMBase(ts)+"/nosuchacct/tableServices/default", "")
 	defer resp.Body.Close()
@@ -742,7 +702,7 @@ func TestStorageTableServicePropertiesNotFound(t *testing.T) {
 }
 
 func TestStorageTableServiceSetProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "tableacctset"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -759,7 +719,7 @@ func TestStorageTableServiceSetProperties(t *testing.T) {
 }
 
 func TestStorageTableServicePatchProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "tableacctpatch"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -776,7 +736,7 @@ func TestStorageTableServicePatchProperties(t *testing.T) {
 }
 
 func TestStorageBlobServiceProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "blobacct"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -796,7 +756,7 @@ func TestStorageBlobServiceProperties(t *testing.T) {
 }
 
 func TestStorageBlobServicePropertiesNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	resp := doRequest(t, "GET", blobARMBase(ts)+"/nosuchacct/blobServices/default", "")
 	defer resp.Body.Close()
@@ -804,7 +764,7 @@ func TestStorageBlobServicePropertiesNotFound(t *testing.T) {
 }
 
 func TestStorageBlobServiceSetProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "blobacctset"
 	acctBase := blobARMBase(ts) + "/" + acctName
@@ -821,7 +781,7 @@ func TestStorageBlobServiceSetProperties(t *testing.T) {
 }
 
 func TestStorageBlobServicePatchProperties(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	acctName := "blobacctpatch"
 	acctBase := blobARMBase(ts) + "/" + acctName

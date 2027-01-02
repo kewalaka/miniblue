@@ -3,6 +3,7 @@ package storageaccounts_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -13,7 +14,11 @@ const storageAccountsPath = "/subscriptions/sub1/resourceGroups/rg1/providers/Mi
 
 func newStorageServer(t *testing.T) string {
 	t.Helper()
-	ts := httptest.NewServer(server.New().Handler())
+	srv, err := server.New(server.Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts.URL
 }

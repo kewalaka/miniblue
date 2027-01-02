@@ -6,7 +6,7 @@ import (
 )
 
 func TestKeyVaultCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/keyvault/myvault/secrets"
 
@@ -45,7 +45,7 @@ func TestKeyVaultCRUD(t *testing.T) {
 }
 
 func TestKeyVaultDataPlaneVaultAzureNetHostCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	host := "myvault.vault.azure.net"
 	base := ts.URL + "/secrets/db-pass"
@@ -107,7 +107,7 @@ func TestKeyVaultDataPlaneVaultAzureNetHostCRUD(t *testing.T) {
 }
 
 func TestKeyVaultARMVaultCRUDAndAccessPolicies(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	const sub = "00000000-0000-0000-0000-000000000000"

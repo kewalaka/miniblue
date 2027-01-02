@@ -6,7 +6,7 @@ import (
 )
 
 func TestBlobCopyFromEncodedSource(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/pulumistate/pulumi-state"
 	source := base + "/.pulumi%2Fstacks%2Fstate-backends-azure%2Fdev.json"

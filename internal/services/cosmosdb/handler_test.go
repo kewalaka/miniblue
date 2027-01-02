@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -17,10 +18,22 @@ const (
 	testAcct = "mycosmosacct"
 )
 
-func setupCosmosHandlerServer() *httptest.Server {
+func setupCosmosHandlerServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := chi.NewRouter()
-	NewHandler(store.New()).Register(r)
+	NewHandler(st).Register(r)
 	return httptest.NewServer(r)
+}
+
+func closeBody(t *testing.T, resp *http.Response) {
+	t.Helper()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func cosmosAccountBase(ts *httptest.Server, account string) string {
@@ -59,12 +72,12 @@ func decodeCosmosJSON(t *testing.T, resp *http.Response) map[string]interface{} 
 }
 
 func TestAccountOperations(t *testing.T) {
-	ts := setupCosmosHandlerServer()
+	ts := setupCosmosHandlerServer(t)
 	defer ts.Close()
 	base := cosmosAccountBase(ts, testAcct)
 
 	resp := doCosmosRequest(t, http.MethodPut, base, `{}`)
-	resp.Body.Close()
+	closeBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected account create status 200, got %d", resp.StatusCode)
 	}
@@ -75,7 +88,7 @@ func TestAccountOperations(t *testing.T) {
 			t.Fatalf("expected status 200 for %s, got %d", op, resp.StatusCode)
 		}
 		body := decodeCosmosJSON(t, resp)
-		resp.Body.Close()
+		closeBody(t, resp)
 		if len(body) == 0 {
 			t.Fatalf("expected non-empty response for %s", op)
 		}
@@ -83,7 +96,7 @@ func TestAccountOperations(t *testing.T) {
 
 	resp = doCosmosRequest(t, http.MethodPost, base+"/listKeys", "")
 	keys := decodeCosmosJSON(t, resp)
-	resp.Body.Close()
+	closeBody(t, resp)
 	for _, field := range []string{"primaryMasterKey", "secondaryMasterKey", "primaryReadonlyMasterKey", "secondaryReadonlyMasterKey"} {
 		if keys[field] == "" {
 			t.Fatalf("expected %s in listKeys response", field)
@@ -92,7 +105,7 @@ func TestAccountOperations(t *testing.T) {
 
 	resp = doCosmosRequest(t, http.MethodPost, base+"/listConnectionStrings", "")
 	body := decodeCosmosJSON(t, resp)
-	resp.Body.Close()
+	closeBody(t, resp)
 	strings, ok := body["connectionStrings"].([]interface{})
 	if !ok || len(strings) == 0 {
 		t.Fatalf("expected non-empty connectionStrings array, got %v", body["connectionStrings"])
@@ -104,7 +117,7 @@ func TestAccountOperations(t *testing.T) {
 }
 
 func TestAccountOperationsNotFound(t *testing.T) {
-	ts := setupCosmosHandlerServer()
+	ts := setupCosmosHandlerServer(t)
 	defer ts.Close()
 	base := cosmosAccountBase(ts, "nonexistent")
 
@@ -114,7 +127,7 @@ func TestAccountOperationsNotFound(t *testing.T) {
 			t.Fatalf("expected status 404 for %s, got %d", op, resp.StatusCode)
 		}
 		body := decodeCosmosJSON(t, resp)
-		resp.Body.Close()
+		closeBody(t, resp)
 		errBody := body["error"].(map[string]interface{})
 		if errBody["code"] != "ResourceNotFound" {
 			t.Fatalf("expected ResourceNotFound for %s, got %v", op, errBody["code"])

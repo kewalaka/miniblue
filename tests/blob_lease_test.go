@@ -35,7 +35,7 @@ func putBlob(t *testing.T, url, body string) {
 }
 
 func TestLeaseBlobAcquireReleaseLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 
@@ -88,7 +88,7 @@ func TestLeaseBlobAcquireReleaseLifecycle(t *testing.T) {
 }
 
 func TestLeaseBlobBreakAllowsReacquire(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 
@@ -120,7 +120,7 @@ func TestLeaseBlobBreakAllowsReacquire(t *testing.T) {
 }
 
 func TestLeaseBlobEnforcesLeaseIDOnPut(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 
@@ -179,7 +179,7 @@ func TestLeaseBlobEnforcesLeaseIDOnPut(t *testing.T) {
 }
 
 func TestLeaseBlobChange(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 	doRequest(t, "PUT", base, "").Body.Close()
@@ -215,7 +215,7 @@ func TestLeaseBlobChange(t *testing.T) {
 }
 
 func TestLeaseBlobNonexistent(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 	doRequest(t, "PUT", base, "").Body.Close()
@@ -229,7 +229,7 @@ func TestLeaseBlobNonexistent(t *testing.T) {
 }
 
 func TestLeaseBlobInvalidDuration(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 	doRequest(t, "PUT", base, "").Body.Close()
@@ -247,7 +247,7 @@ func TestLeaseBlobInvalidDuration(t *testing.T) {
 }
 
 func TestHeadBlobReflectsLeaseState(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/acct/c1"
 	doRequest(t, "PUT", base, "").Body.Close()

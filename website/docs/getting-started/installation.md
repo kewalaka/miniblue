@@ -11,11 +11,9 @@
 
 | Feature | Requires | Env var |
 |---------|----------|---------|
-| Real PostgreSQL databases | PostgreSQL server (or Docker) | `POSTGRES_URL=postgres://user:pass@host:5432/db?sslmode=disable` |
-| Real Redis connectivity | Redis server (or Docker) | `REDIS_URL=redis://host:6379` |
-| Real Docker containers (ACI) | Docker daemon running | Docker socket available at `/var/run/docker.sock` |
-| Persistent storage (Postgres) | PostgreSQL server | `DATABASE_URL=postgres://...` |
-| Persistent storage (file) | Nothing extra | `PERSISTENCE=1` |
+| Real PostgreSQL databases | PostgreSQL server or Docker | `POSTGRES_URL=postgres://user:pass@host:5432/db?sslmode=disable` |
+| Real Redis connectivity | Redis server or Docker | `REDIS_URL=redis://host:6379` |
+| Real Docker containers for ACI | Docker daemon running | Docker socket available at `/var/run/docker.sock` |
 
 **For Terraform:**
 

@@ -2,6 +2,9 @@ package appconfig
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -90,20 +93,50 @@ func requestLabel(r *http.Request, kv KeyValue) string {
 	return kv.Label
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[appconfig] failed to write JSON response: %v", err)
+	}
+}
+
+func (h *Handler) scanValues(w http.ResponseWriter, prefix string) ([]interface{}, bool) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		azerr.Write(w, err)
+		return nil, false
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return nil, false
+		}
+		items = append(items, item)
+	}
+	return items, true
+}
+
 func (h *Handler) SetKeyValue(w http.ResponseWriter, r *http.Request) {
 	storeName := requestStoreName(r)
 	key := requestKey(r)
 
 	var kv KeyValue
-	json.NewDecoder(r.Body).Decode(&kv)
+	if err := json.NewDecoder(r.Body).Decode(&kv); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid request body: "+err.Error())
+		return
+	}
 	kv.Key = key
 	kv.Label = requestLabel(r, kv)
 	kv.LastModified = time.Now().UTC().Format(time.RFC3339)
 	kv.Etag = "etag-" + key
 
+	if err := h.store.Put(h.kvKey(storeName, key, kv.Label), kv); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.Header().Set("ETag", kv.Etag)
-	h.store.Set(h.kvKey(storeName, key, kv.Label), kv)
-	json.NewEncoder(w).Encode(kv)
+	writeJSON(w, kv)
 }
 
 func (h *Handler) GetKeyValue(w http.ResponseWriter, r *http.Request) {
@@ -121,21 +154,27 @@ func (h *Handler) GetKeyValue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("ETag", kv.Etag)
-	json.NewEncoder(w).Encode(kv)
+	writeJSON(w, kv)
 }
 
 func (h *Handler) DeleteKeyValue(w http.ResponseWriter, r *http.Request) {
 	storeName := requestStoreName(r)
 	key := requestKey(r)
 	label := r.URL.Query().Get("label")
-	h.store.Delete(h.kvKey(storeName, key, label))
+	if _, err := h.store.Remove(h.kvKey(storeName, key, label)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) ListKeyValues(w http.ResponseWriter, r *http.Request) {
 	storeName := requestStoreName(r)
-	items := h.store.ListByPrefix(h.kvPrefix(storeName))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, h.kvPrefix(storeName))
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 // --- ARM configuration store handlers ---
@@ -200,21 +239,28 @@ func (h *Handler) CreateOrUpdateStore(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "configStoreName")
 
 	k := h.storeARMKey(sub, rg, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	var body map[string]interface{}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		body = map[string]interface{}{}
 	}
-	store := h.buildStoreResponse(sub, rg, name, body)
-	h.store.Set(k, store)
+	cfgStore := h.buildStoreResponse(sub, rg, name, body)
+	if err := h.store.Put(k, cfgStore); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(store)
+	writeJSON(w, cfgStore)
 }
 
 func (h *Handler) GetStore(w http.ResponseWriter, r *http.Request) {
@@ -222,12 +268,16 @@ func (h *Handler) GetStore(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "configStoreName")
 
-	v, ok := h.store.Get(h.storeARMKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.storeARMKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.AppConfiguration/configurationStores", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) DeleteStore(w http.ResponseWriter, r *http.Request) {
@@ -235,7 +285,12 @@ func (h *Handler) DeleteStore(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "configStoreName")
 
-	if !h.store.Delete(h.storeARMKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.storeARMKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.AppConfiguration/configurationStores", name)
 		return
 	}
@@ -245,8 +300,11 @@ func (h *Handler) DeleteStore(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListStores(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("appconfig:store:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "appconfig:store:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListReplicas(w http.ResponseWriter, r *http.Request) {
@@ -254,12 +312,17 @@ func (h *Handler) ListReplicas(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "configStoreName")
 
-	if _, ok := h.store.Get(h.storeARMKey(sub, rg, name)); !ok {
+	_, ok, err := h.store.Lookup(h.storeARMKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !ok {
 		azerr.NotFound(w, "Microsoft.AppConfiguration/configurationStores", name)
 		return
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": []interface{}{}})
+	writeJSON(w, map[string]interface{}{"value": []interface{}{}})
 }
 
 func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
@@ -267,15 +330,19 @@ func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "configStoreName")
 
-	v, ok := h.store.Get(h.storeARMKey(sub, rg, name))
+	cfgStore, ok, err := store.GetAs[map[string]interface{}](h.store, h.storeARMKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.AppConfiguration/configurationStores", name)
 		return
 	}
 
 	endpoint := "https://" + name + ".azconfig.io"
-	if store, ok := v.(map[string]interface{}); ok {
-		if properties, ok := store["properties"].(map[string]interface{}); ok {
+	if cfgStore != nil {
+		if properties, ok := cfgStore["properties"].(map[string]interface{}); ok {
 			if e, ok := properties["endpoint"].(string); ok && e != "" {
 				endpoint = e
 			}
@@ -300,5 +367,5 @@ func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 			"readOnly":         false,
 		},
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": keys})
+	writeJSON(w, map[string]interface{}{"value": keys})
 }

@@ -2,20 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"fmt"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -23,14 +15,9 @@ import (
 	"time"
 
 	"github.com/kewalaka/miniblue/internal/server"
-	"github.com/kewalaka/miniblue/internal/store"
 )
 
-func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "--help", "-h", "help":
-			fmt.Println(`miniblue - Local Azure development. One binary. No account needed.
+const usageText = `miniblue - Local Azure development. One binary. No account needed.
 
 Usage:
   miniblue              Start the server
@@ -38,17 +25,14 @@ Usage:
   miniblue --version    Show version
 
 Environment variables:
-  PORT                   HTTP port (default: 4566)
-  TLS_PORT               HTTPS port (default: 4567)
-  LOG_LEVEL              Log level: debug, info, warn, error (default: info)
-  DATABASE_URL           PostgreSQL URL for persistent storage
-  PERSISTENCE            Set to 1 to enable file-based state persistence (~/.miniblue/state.json)
-  MINIBLUE_SAVE_INTERVAL Auto-save interval for file persistence (default: 30s, e.g. 10s, 1m)
-  SERVICES               Comma-separated list of services to enable (default: all)
-  POSTGRES_URL           Real PostgreSQL for DB for PostgreSQL service
-  REDIS_URL              Real Redis for Azure Cache for Redis service
-  LOCAL_AZURE_CERT_DIR   TLS certificate directory (default: ~/.miniblue)
-  MINIBLUE_INIT_DIR      Init hook scripts directory (default: /etc/miniblue/init/ready.d)
+  PORT                            HTTP port (default: 4566)
+  TLS_PORT                        HTTPS port (default: 4567)
+  MINIBLUE_STATE_FILE             Snapshot file path (default: ~/.miniblue/state.json)
+  LOCAL_AZURE_CERT_DIR            TLS certificate directory (default: ~/.miniblue)
+  LOG_LEVEL                       Log level: debug, info, warn, error (default: info)
+  MINIBLUE_DISABLE_SHAREDKEY_AUTH Skip storage SharedKey signature checks when truthy
+  POSTGRES_URL                    Real PostgreSQL for DB for PostgreSQL service
+  REDIS_URL                       Real Redis for Azure Cache for Redis service
 
 Endpoints:
   http://localhost:4566   HTTP API (all services)
@@ -57,7 +41,13 @@ Endpoints:
   /metrics                Request metrics
   /_miniblue/reset        Wipe all state
 
-Documentation: https://miniblue.kewalaka.nz`)
+Documentation: https://miniblue.kewalaka.nz`
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--help", "-h", "help":
+			fmt.Println(usageText)
 			return
 		case "--version", "-v", "version":
 			fmt.Printf("miniblue %s\n", server.Version)
@@ -67,60 +57,47 @@ Documentation: https://miniblue.kewalaka.nz`)
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "4566"
-	}
-	tlsPort := os.Getenv("TLS_PORT")
-	if tlsPort == "" {
-		tlsPort = "4567"
+	cfg, err := loadConfig(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		log.Fatalf("Failed to resolve configuration: %v", err)
 	}
 
-	// Open state before binding the ports: a corrupt or schema-mismatched
-	// state file must stop startup without holding the ports. Open only
-	// reads (autosave starts after the listeners are up), so nothing is
-	// written before a bind failure.
-	st, err := store.Open()
+	// Open and validate the persisted state snapshot before binding ports so
+	// corrupt or schema-mismatched state fails fast without holding listeners.
+	srv, err := server.New(cfg)
 	if err != nil {
 		log.Fatalf("Failed to open state: %v", err)
 	}
-
-	httpLn, tlsLn, err := listenPorts(port, tlsPort)
-	if err != nil {
-		log.Fatalf("Failed to listen: %v", err)
-	}
-	srv := server.NewWithStore(st)
 	handler := srv.Handler()
 
-	// Generate cert and save to ~/.miniblue/
-	certDir := certDirectory()
-	cert, certPEM, err := generateAndSaveCert(certDir)
+	cert, _, err := server.LoadOrGenerateCert(cfg.CertDir)
 	if err != nil {
 		log.Fatalf("Failed to load / generate cert: %v", err)
 	}
 
-	certPath := filepath.Join(certDir, "cert.pem")
+	certPath := filepath.Join(cfg.CertDir, "cert.pem")
 	log.Printf("miniblue certificate saved to %s", certPath)
 	log.Printf("  Trust it:  export SSL_CERT_FILE=%s", certPath)
 	log.Printf("  Or on Mac: sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain %s", certPath)
 	log.Printf("  Or on Linux: sudo cp %s /usr/local/share/ca-certificates/miniblue.crt && sudo update-ca-certificates", certPath)
 
-	// Graceful shutdown on SIGINT/SIGTERM
+	httpLn, tlsLn, err := listenPorts(cfg.Port, cfg.TLSPort)
+	if err != nil {
+		log.Fatalf("Failed to listen: %v", err)
+	}
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
-	// Start HTTP
 	httpServer := &http.Server{Handler: handler}
 	go func() {
-		log.Printf("miniblue HTTP  on http://localhost:%s", port)
+		log.Printf("miniblue HTTP  on http://localhost:%s", cfg.Port)
 		if err := httpServer.Serve(httpLn); err != nil && err != http.ErrServerClosed {
 			log.Printf("HTTP server error: %v", err)
 		}
 	}()
 
-	// Start HTTPS
-	log.Printf("miniblue HTTPS on https://localhost:%s", tlsPort)
-	_ = certPEM // already saved to disk
+	log.Printf("miniblue HTTPS on https://localhost:%s", cfg.TLSPort)
 	tlsServer := &http.Server{
 		Handler: handler,
 		TLSConfig: &tls.Config{
@@ -133,48 +110,69 @@ Documentation: https://miniblue.kewalaka.nz`)
 		}
 	}()
 
-	// Run init hooks
-	go runInitHooks()
-
-	// Start periodic auto-save for file persistence
-	var stopAutoSave func()
-	if os.Getenv("PERSISTENCE") == "1" {
-		interval := 30 * time.Second
-		if v := os.Getenv("MINIBLUE_SAVE_INTERVAL"); v != "" {
-			if d, err := time.ParseDuration(v); err == nil {
-				interval = d
-			} else {
-				log.Printf("invalid MINIBLUE_SAVE_INTERVAL %q, using default 30s", v)
-			}
-		}
-		stopAutoSave = srv.StartAutoSave(interval)
-	}
-
-	// Block until shutdown signal
 	<-stop
 	log.Println("miniblue shutting down gracefully...")
-
-	// Stop auto-save ticker
-	if stopAutoSave != nil {
-		stopAutoSave()
-	}
-
-	// Final save on shutdown if using file persistence
-	if os.Getenv("PERSISTENCE") == "1" {
-		log.Println("saving state to disk...")
-		if err := srv.SaveState(); err != nil {
-			log.Printf("failed to save state: %v", err)
-		} else {
-			log.Println("state saved")
-		}
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	srv.Shutdown(ctx)
-	httpServer.Shutdown(ctx)
-	tlsServer.Shutdown(ctx)
+	if err := httpServer.Shutdown(ctx); err != nil {
+		log.Printf("HTTP shutdown error: %v", err)
+	}
+	if err := tlsServer.Shutdown(ctx); err != nil {
+		log.Printf("HTTPS shutdown error: %v", err)
+	}
 	log.Println("miniblue stopped")
+}
+
+// loadConfig parses environment variables once into an explicit server.Config.
+func loadConfig(getenv func(string) string, homeDir func() (string, error)) (server.Config, error) {
+	port := strings.TrimSpace(getenv("PORT"))
+	if port == "" {
+		port = "4566"
+	}
+	tlsPort := strings.TrimSpace(getenv("TLS_PORT"))
+	if tlsPort == "" {
+		tlsPort = "4567"
+	}
+	logLevel := strings.TrimSpace(getenv("LOG_LEVEL"))
+	if logLevel == "" {
+		logLevel = "info"
+	}
+
+	statePath := strings.TrimSpace(getenv("MINIBLUE_STATE_FILE"))
+	certDir := strings.TrimSpace(getenv("LOCAL_AZURE_CERT_DIR"))
+	if statePath == "" || certDir == "" {
+		home, err := homeDir()
+		if err != nil || strings.TrimSpace(home) == "" {
+			return server.Config{}, fmt.Errorf("resolve home directory: %w", err)
+		}
+		base := filepath.Join(home, ".miniblue")
+		if statePath == "" {
+			statePath = filepath.Join(base, "state.json")
+		}
+		if certDir == "" {
+			certDir = base
+		}
+	}
+
+	return server.Config{
+		Port:                 port,
+		TLSPort:              tlsPort,
+		StatePath:            statePath,
+		CertDir:              certDir,
+		LogLevel:             logLevel,
+		DisableSharedKeyAuth: parseTruthy(getenv("MINIBLUE_DISABLE_SHAREDKEY_AUTH")),
+	}, nil
+}
+
+func parseTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // listenPorts binds both listeners up front; a port that is already in use is an error.
@@ -185,140 +183,8 @@ func listenPorts(port, tlsPort string) (httpLn, tlsLn net.Listener, err error) {
 	}
 	tlsLn, err = net.Listen("tcp", ":"+tlsPort)
 	if err != nil {
-		httpLn.Close()
+		_ = httpLn.Close()
 		return nil, nil, fmt.Errorf("HTTPS port %s: %w", tlsPort, err)
 	}
 	return httpLn, tlsLn, nil
-}
-
-func runInitHooks() {
-	initDir := os.Getenv("MINIBLUE_INIT_DIR")
-	if initDir == "" {
-		initDir = "/etc/miniblue/init/ready.d"
-	}
-	entries, err := os.ReadDir(initDir)
-	if err != nil {
-		return // no init dir, skip silently
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sh") {
-			continue
-		}
-		path := filepath.Join(initDir, e.Name())
-		log.Printf("running init hook: %s", e.Name())
-		cmd := exec.Command("sh", path)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			log.Printf("init hook %s failed: %v", e.Name(), err)
-		}
-	}
-	log.Println("init hooks complete")
-}
-
-func certDirectory() string {
-	dir := os.Getenv("LOCAL_AZURE_CERT_DIR")
-	if dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".miniblue")
-}
-
-func generateAndSaveCert(dir string) (tls.Certificate, []byte, error) {
-	certPath := filepath.Join(dir, "cert.pem")
-	keyPath := filepath.Join(dir, "key.pem")
-
-	if _, err := os.Stat(dir); err == nil {
-		if certPEM, err := os.ReadFile(certPath); err == nil {
-			if keyPEM, err := os.ReadFile(keyPath); err == nil {
-				if tlsCert, err := tls.X509KeyPair(certPEM, keyPEM); err == nil {
-					if leaf, err := x509.ParseCertificate(tlsCert.Certificate[0]); err == nil {
-						if time.Now().Before(leaf.NotAfter.Add(-24*time.Hour)) && certCoversMiniblueHosts(leaf) {
-							log.Printf("Reusing existing certificate (expires %s)", leaf.NotAfter.Format("2006-01-02"))
-							return tlsCert, certPEM, nil
-						} else {
-							log.Printf("existing certificate expired or missing required hostnames, generating new one")
-						}
-					} else {
-						log.Printf("failed to parse existing certificate: %v, generating new one", err)
-					}
-				} else {
-					log.Printf("failed to load existing key pair: %v, generating new one", err)
-				}
-			} else {
-				log.Printf("key file not found or unreadable: %v, generating new certificate", err)
-			}
-		} else {
-			log.Printf("cert file not found or unreadable: %v, generating new certificate", err)
-		}
-	} else if os.IsNotExist(err) {
-		log.Printf("cert directory does not exist, creating ...")
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return tls.Certificate{}, nil, fmt.Errorf("failed to create cert directory: %w", err)
-		} else {
-			log.Printf("created cert directory: %s", dir)
-		}
-	} else {
-		return tls.Certificate{}, nil, fmt.Errorf("failed to access cert directory: %w", err)
-	}
-
-	// Generate new
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return tls.Certificate{}, nil, err
-	}
-	log.Printf("generated new key for the certificate")
-
-	serialNumber, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-
-	template := x509.Certificate{
-		SerialNumber: serialNumber,
-		Subject: pkix.Name{
-			Organization: []string{"miniblue"},
-			CommonName:   "localhost",
-		},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		DNSNames:              []string{"localhost", "*.azconfig.io", "*.vault.azure.net"},
-		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
-	}
-
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
-	if err != nil {
-		return tls.Certificate{}, nil, err
-	}
-
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	keyDER, _ := x509.MarshalECPrivateKey(key)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-
-	// Save to disk
-	os.WriteFile(certPath, certPEM, 0644)
-	os.WriteFile(keyPath, keyPEM, 0600)
-
-	tlsCert, err := tls.X509KeyPair(certPEM, keyPEM)
-	log.Printf("generated new certificate")
-	return tlsCert, certPEM, err
-}
-
-func certCoversMiniblueHosts(cert *x509.Certificate) bool {
-	hasLocalhost := false
-	hasAppConfigWildcard := false
-	hasKeyVaultWildcard := false
-	for _, name := range cert.DNSNames {
-		switch strings.ToLower(name) {
-		case "localhost":
-			hasLocalhost = true
-		case "*.azconfig.io":
-			hasAppConfigWildcard = true
-		case "*.vault.azure.net":
-			hasKeyVaultWildcard = true
-		}
-	}
-	return hasLocalhost && hasAppConfigWildcard && hasKeyVaultWildcard
 }

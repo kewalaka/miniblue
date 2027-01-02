@@ -1,6 +1,7 @@
 package aks
 
 import (
+	"encoding/json"
 	"log"
 	"os/exec"
 	"strings"
@@ -20,7 +21,17 @@ import (
 // name=miniblue-aks-`).
 func CleanupRG(s *store.Store, sub, rg string) {
 	prefix := clusterPrefixRG(sub, rg)
-	for _, item := range s.ListByPrefix(prefix) {
+	kvs, err := s.Scan(prefix)
+	if err != nil {
+		log.Printf("[aks] cascade cleanup: scan %s: %v", prefix, err)
+		return
+	}
+	for _, kv := range kvs {
+		var item map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			log.Printf("[aks] cascade cleanup: decode %s: %v", kv.Key, err)
+			continue
+		}
 		handle := backendHandleFromCluster(item)
 		if handle == nil || handle.ContainerName == "" {
 			continue
@@ -30,5 +41,7 @@ func CleanupRG(s *store.Store, sub, rg string) {
 			log.Printf("[aks] cascade cleanup: docker rm %s: %v – %s", handle.ContainerName, err, strings.TrimSpace(string(out)))
 		}
 	}
-	s.DeleteByPrefix(prefix)
+	if _, err := s.RemovePrefix(prefix); err != nil {
+		log.Printf("[aks] cascade cleanup: remove prefix %s: %v", prefix, err)
+	}
 }

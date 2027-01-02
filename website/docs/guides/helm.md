@@ -119,21 +119,20 @@ Stub mode is the default for ACI and AKS, so `terraform apply` against the chart
 
 | Key | Default | Description |
 |---|---|---|
-| `replicaCount` | `1` | Use `1` unless you also set `databaseUrl` / `databaseUrlSecret` (the file backend is single-pod) |
+| `replicaCount` | `1` | Keep `1` because the file-backed store is single-pod |
 | `image.repository` | `kewalaka/miniblue` | Image repo |
-| `image.tag` | `latest` | Pin to a version (`0.6.0`) for reproducibility |
+| `image.tag` | `latest` | Pin to a release tag for reproducibility |
 | `service.type` | `ClusterIP` | `ClusterIP`, `NodePort`, or `LoadBalancer` |
 | `service.httpPort` | `4566` | HTTP port |
 | `service.httpsPort` | `4567` | HTTPS port |
-| `persistence.enabled` | `false` | Mount a PVC at `/home/miniblue` and set `PERSISTENCE=1` |
+| `persistence.enabled` | `false` | Back `/data` with a PersistentVolumeClaim instead of `emptyDir` |
 | `persistence.storageClass` | `""` | Storage class for the PVC |
 | `persistence.size` | `1Gi` | PVC size |
-| `databaseUrl` | `""` | Inline Postgres connection string |
-| `databaseUrlSecret.name` | `""` | Secret name for Postgres URL |
-| `databaseUrlSecret.key` | `""` | Secret key holding the URL |
 | `env.PORT` | `"4566"` | HTTP port inside the pod |
 | `env.TLS_PORT` | `"4567"` | HTTPS port inside the pod |
 | `env.LOG_LEVEL` | `"info"` | `debug`, `info`, `warn`, `error` |
+| `env.MINIBLUE_STATE_FILE` | `"/data/state.json"` | Snapshot path inside `/data` |
+| `env.LOCAL_AZURE_CERT_DIR` | `"/data/certs"` | TLS certificate directory inside `/data` |
 | `securityContext` | non-root, read-only fs | Container security context |
 | `resources` | 200m CPU / 128Mi mem | Adjust for your workload |
 

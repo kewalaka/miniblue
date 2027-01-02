@@ -5,7 +5,7 @@ import (
 )
 
 func TestResourceGroupCascadeDeleteAllServices(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-09-01"

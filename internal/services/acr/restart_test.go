@@ -4,14 +4,28 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kewalaka/miniblue/internal/store"
-	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
+
+func newFileStore(t *testing.T) (*store.Store, func() *store.Store) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	open := func() *store.Store {
+		t.Helper()
+		st, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	return open(), open
+}
 
 func do(s *store.Store, method, path, body string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
@@ -23,7 +37,7 @@ func do(s *store.Store, method, path, body string) *httptest.ResponseRecorder {
 
 // After a restart the store returns decoded maps, not Registry structs.
 func TestCheckNameAvailabilityAfterRestart(t *testing.T) {
-	s, restart := storetest.NewFile(t)
+	s, restart := newFileStore(t)
 	const reg = "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries/taken"
 	if w := do(s, http.MethodPut, reg, `{"location":"eastus"}`); w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)

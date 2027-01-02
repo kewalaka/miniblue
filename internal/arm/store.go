@@ -37,19 +37,17 @@ func wrapStoreErr(err error) error {
 	return &storeError{err: err}
 }
 
-// Store keeps ARM resources in a store.Backend under keys derived from the
-// lowercased canonical ID, so lookups are case-insensitive while the stored
-// document keeps the casing it was created with.
+// Store keeps ARM resources in a file-backed store.Store under keys derived
+// from the lowercased canonical ID, so lookups are case-insensitive while the
+// stored document keeps the casing it was created with.
 //
 // Layout:
 //
 //	arm:r:<lower id> -> resource document (JSON text)
 //
-// Documents are stored as JSON text, not as maps: the file and Postgres
-// backends decode stored values into interface{}, which turns every number
-// into a float64 and silently changes integers beyond 2^53. A string survives
-// every backend unchanged, and is decoded here with json.Number for the same
-// reason. It also means callers never share state with the backend.
+// Documents are stored as JSON text and decoded here with json.Number so
+// 64-bit integers beyond 2^53 round-trip unchanged and callers never share
+// state with the store.
 //
 // Lists are served via prefix Scan over arm:r: with a depth filter. Leftover
 // arm:i: keys from earlier versions are ignored.
@@ -177,7 +175,7 @@ func (s *Store) Update(id ID, fn func(cur map[string]any) (map[string]any, error
 	if err != nil {
 		return nil, false, wrapStoreErr(err)
 	}
-	if err := s.s.Set(key, string(raw)); err != nil {
+	if err := s.s.Put(key, string(raw)); err != nil {
 		return nil, false, wrapStoreErr(err)
 	}
 	return next, !exists, nil
@@ -193,7 +191,7 @@ func (s *Store) DeleteTree(id ID) (bool, error) {
 	if err != nil {
 		return false, wrapStoreErr(err)
 	}
-	if _, err := s.s.RemoveByPrefix("arm:r:" + k + "/"); err != nil {
+	if _, err := s.s.RemovePrefix("arm:r:" + k + "/"); err != nil {
 		return existed, wrapStoreErr(err)
 	}
 	return existed, nil
@@ -208,7 +206,7 @@ func (s *Store) DeleteScope(scope ID) error {
 	if !scope.IsTenant() {
 		prefix = "arm:r:" + scope.Key() + "/"
 	}
-	_, err := s.s.RemoveByPrefix(prefix)
+	_, err := s.s.RemovePrefix(prefix)
 	return wrapStoreErr(err)
 }
 

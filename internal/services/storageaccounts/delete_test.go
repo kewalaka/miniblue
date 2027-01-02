@@ -3,6 +3,7 @@ package storageaccounts_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/server"
@@ -14,7 +15,11 @@ import (
 // poll URL makes the azurerm provider / Go SDK fail with
 // "unexpected status 202 received with no body".
 func TestDeleteStorageAccountIsSynchronous(t *testing.T) {
-	ts := httptest.NewServer(server.New().Handler())
+	srv, err := server.New(server.Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/acct1"
@@ -49,6 +54,8 @@ func requestStatus(t *testing.T, method, url string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return resp.StatusCode
 }

@@ -1,49 +1,21 @@
 package storageaccounts
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 func (h *Handler) GetBlobServiceProperties(w http.ResponseWriter, r *http.Request) {
-	sub := chi.URLParam(r, "subscriptionId")
-	rg := chi.URLParam(r, "resourceGroupName")
-	account := chi.URLParam(r, "accountName")
-
-	if _, ok := h.store.Get(h.storageAccountKey(sub, rg, account)); !ok {
-		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/blobServices", account)
-		return
-	}
-
-	if v, ok := h.store.Get(h.servicePropsKey(sub, rg, account, "blobServices")); ok {
-		json.NewEncoder(w).Encode(v)
-		return
-	}
-	json.NewEncoder(w).Encode(h.buildServicePropertiesResponse(sub, rg, account, "blobServices", nil))
+	h.getServiceProperties(w, r, "blobServices")
 }
 
 func (h *Handler) SetBlobServiceProperties(w http.ResponseWriter, r *http.Request) {
-	sub := chi.URLParam(r, "subscriptionId")
-	rg := chi.URLParam(r, "resourceGroupName")
-	account := chi.URLParam(r, "accountName")
-
-	if _, ok := h.store.Get(h.storageAccountKey(sub, rg, account)); !ok {
-		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/blobServices", account)
-		return
-	}
-
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
-
-	resp := h.buildServicePropertiesResponse(sub, rg, account, "blobServices", input)
-	h.store.Set(h.servicePropsKey(sub, rg, account, "blobServices"), resp)
-
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(resp)
+	h.setServiceProperties(w, r, "blobServices")
 }
 
 func (h *Handler) PatchBlobServiceProperties(w http.ResponseWriter, r *http.Request) {
@@ -115,15 +87,19 @@ func (h *Handler) CreateContainerARM(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "containerName")
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	k := h.armContainerKey(sub, rg, account, name)
 	c := h.buildARMContainerResponse(sub, rg, account, name, input)
-	h.store.Set(k, c)
+	if err := h.store.Put(k, c); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(c)
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (h *Handler) GetContainerARM(w http.ResponseWriter, r *http.Request) {
@@ -132,12 +108,16 @@ func (h *Handler) GetContainerARM(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "containerName")
 
-	v, ok := h.store.Get(h.armContainerKey(sub, rg, account, name))
+	v, ok, err := store.GetAs[any](h.store, h.armContainerKey(sub, rg, account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/blobServices/containers", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteContainerARM(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +126,12 @@ func (h *Handler) DeleteContainerARM(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "containerName")
 
-	if !h.store.Delete(h.armContainerKey(sub, rg, account, name)) {
+	deleted, err := h.store.Remove(h.armContainerKey(sub, rg, account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/blobServices/containers", name)
 		return
 	}
@@ -158,6 +143,10 @@ func (h *Handler) ListContainersARM(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	account := chi.URLParam(r, "accountName")
-	items := h.store.ListByPrefix("blob:armcontainer:" + sub + ":" + rg + ":" + account + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("blob:armcontainer:" + sub + ":" + rg + ":" + account + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }

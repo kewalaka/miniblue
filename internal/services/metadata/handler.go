@@ -2,10 +2,12 @@ package metadata
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/kewalaka/miniblue/internal/azerr"
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
@@ -85,13 +87,11 @@ func (h *Handler) Endpoints(w http.ResponseWriter, r *http.Request) {
 		"gallery":                               httpBase,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(endpoints)
+	writeJSON(w, http.StatusOK, endpoints)
 }
 
 func (h *Handler) Instance(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"compute": map[string]interface{}{
 			"location":          "eastus",
 			"name":              "miniblue-vm",
@@ -101,4 +101,17 @@ func (h *Handler) Instance(w http.ResponseWriter, r *http.Request) {
 			"azEnvironment":     "miniblue",
 		},
 	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("metadata: write response: %v", err)
+	}
 }

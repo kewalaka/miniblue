@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/azerr"
-	"github.com/kewalaka/miniblue/internal/store"
 )
 
 type authorizerFunc func(ctx context.Context, p Principal, action string, scope ID) error
@@ -54,7 +53,7 @@ func TestEngineNilAuthorizerAndAdmitterAllow(t *testing.T) {
 		Scopes:      ScopeSubscription,
 		Patch:       PatchTags,
 	})
-	e := NewEngine(reg, NewStore(store.New()), WithAuthorizer(nil), WithAdmitter(nil))
+	e := NewEngine(reg, NewStore(openTestStore(t)), WithAuthorizer(nil), WithAdmitter(nil))
 	path := subScope + "/providers/Microsoft.Test/widgets/w1"
 
 	want(t, do(e, http.MethodPut, path+apiV, `{"properties":{}}`), http.StatusCreated)
@@ -79,7 +78,7 @@ func TestEngineAuthorizerActionsScopesAndPrincipal(t *testing.T) {
 		Scopes:      ScopeSubscription,
 		Patch:       PatchTags,
 	})
-	e := NewEngine(reg, NewStore(store.New()), WithAuthorizer(authorizerFunc(func(_ context.Context, p Principal, action string, scope ID) error {
+	e := NewEngine(reg, NewStore(openTestStore(t)), WithAuthorizer(authorizerFunc(func(_ context.Context, p Principal, action string, scope ID) error {
 		calls = append(calls, call{principal: p, action: action, scope: scope.String()})
 		return nil
 	})))
@@ -151,7 +150,7 @@ func TestEngineAuthorizerDeniesAndFailsClosed(t *testing.T) {
 	})
 
 	var authErr error
-	st := NewStore(store.New())
+	st := NewStore(openTestStore(t))
 	e := NewEngine(reg, st,
 		WithAuthorizer(authorizerFunc(func(_ context.Context, _ Principal, _ string, _ ID) error {
 			return authErr
@@ -235,7 +234,7 @@ func TestEngineAdmitterEnforcement(t *testing.T) {
 		},
 	})
 
-	e := NewEngine(reg, NewStore(store.New()), WithAdmitter(admitterFunc(func(_ context.Context, r *Request) error {
+	e := NewEngine(reg, NewStore(openTestStore(t)), WithAdmitter(admitterFunc(func(_ context.Context, r *Request) error {
 		order = append(order, "admit")
 		// Lock-free store read inside Admit must not deadlock.
 		if _, _, err := r.Store.Get(r.ID); err != nil {

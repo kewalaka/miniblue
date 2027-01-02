@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,12 +14,21 @@ import (
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
+func newTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func newTestServer(t *testing.T) http.Handler {
 	t.Helper()
 	t.Setenv("AKS_BACKEND", "")
 	t.Setenv("MINIBLUE_AKS_REAL", "")
 	r := chi.NewRouter()
-	NewHandler(store.New()).Register(r)
+	NewHandler(newTestStore(t)).Register(r)
 	return r
 }
 
@@ -26,7 +36,9 @@ func do(t *testing.T, h http.Handler, method, path string, body interface{}) *ht
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
-		_ = json.NewEncoder(&buf).Encode(body)
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	req.Header.Set("Content-Type", "application/json")
@@ -185,7 +197,9 @@ func TestAgentPools(t *testing.T) {
 	var list struct {
 		Value []map[string]interface{} `json:"value"`
 	}
-	json.Unmarshal(r.Body.Bytes(), &list)
+	if err := json.Unmarshal(r.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode pools: %v", err)
+	}
 	if len(list.Value) != 2 {
 		t.Fatalf("want 2 pools, got %d", len(list.Value))
 	}
@@ -304,7 +318,7 @@ func TestSanitizeDockerName(t *testing.T) {
 func TestCleanupRGIsSafeWithoutBackends(t *testing.T) {
 	t.Setenv("AKS_BACKEND", "")
 	t.Setenv("MINIBLUE_AKS_REAL", "")
-	s := store.New()
+	s := newTestStore(t)
 	r := chi.NewRouter()
 	NewHandler(s).Register(r)
 
@@ -320,7 +334,11 @@ func TestCleanupRGIsSafeWithoutBackends(t *testing.T) {
 	// to docker for; only the store records are removed.
 	CleanupRG(s, "sub1", "rg1")
 
-	if got := len(s.ListByPrefix("aks:cluster:sub1:rg1:")); got != 0 {
+	kvs, err := s.Scan("aks:cluster:sub1:rg1:")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if got := len(kvs); got != 0 {
 		t.Errorf("CleanupRG should delete the cluster records, want 0 left, got %d", got)
 	}
 }

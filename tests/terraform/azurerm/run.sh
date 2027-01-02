@@ -76,9 +76,10 @@ cleanup() {
 trap cleanup EXIT
 
 step "start miniblue (http :$PORT, https :$TLS_PORT)"
-# Throwaway state only: ignore the caller's persistent backends (file or PostgreSQL).
-env -u PERSISTENCE -u DATABASE_URL PORT="$PORT" TLS_PORT="$TLS_PORT" MINIBLUE_DISABLE_DOCKER=1 \
-  LOCAL_AZURE_CERT_DIR="$work/cert" "$bin" >"$work/miniblue.log" 2>&1 &
+# Throwaway state only: isolate state and TLS certificate in $work.
+PORT="$PORT" TLS_PORT="$TLS_PORT" MINIBLUE_DISABLE_DOCKER=1 \
+  MINIBLUE_STATE_FILE="$work/state.json" LOCAL_AZURE_CERT_DIR="$work/cert" \
+  "$bin" >"$work/miniblue.log" 2>&1 &
 mbpid=$!
 # Only the child holds the key for its fresh certificate, so a pinned probe cannot reach another instance.
 ready() { curl -sf -m 2 --cacert "$work/cert/cert.pem" "https://localhost:$TLS_PORT/health" >/dev/null 2>&1; }

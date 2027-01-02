@@ -1,7 +1,6 @@
 package apps
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -133,19 +132,28 @@ func (h *Handler) CreateOrUpdateContainerApp(w http.ResponseWriter, r *http.Requ
 	name := chi.URLParam(r, "name")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	app := h.buildContainerAppResponse(sub, rg, name, input)
 	k := h.containerAppKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, app)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, app); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(app)
+	writeJSON(w, app)
 }
 
 func (h *Handler) GetContainerApp(w http.ResponseWriter, r *http.Request) {
@@ -153,12 +161,11 @@ func (h *Handler) GetContainerApp(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	app, ok := h.getMap(w, h.containerAppKey(sub, rg, name), "Microsoft.App/containerApps", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, app)
 }
 
 func (h *Handler) DeleteContainerApp(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +173,12 @@ func (h *Handler) DeleteContainerApp(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	if !h.store.Delete(h.containerAppKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.containerAppKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
@@ -176,8 +188,11 @@ func (h *Handler) DeleteContainerApp(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListContainerApps(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("containerapp:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "containerapp:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListRevisions(w http.ResponseWriter, r *http.Request) {
@@ -185,13 +200,11 @@ func (h *Handler) ListRevisions(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	app, ok := h.getMap(w, h.containerAppKey(sub, rg, name), "Microsoft.App/containerApps/revisions", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps/revisions", name)
 		return
 	}
 
-	app, _ := v.(map[string]interface{})
 	props, _ := app["properties"].(map[string]interface{})
 	revisionName, _ := props["latestRevisionName"].(string)
 	revisionFqdn, _ := props["latestRevisionFqdn"].(string)
@@ -210,7 +223,7 @@ func (h *Handler) ListRevisions(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": []interface{}{revision}})
+	writeJSON(w, map[string]interface{}{"value": []interface{}{revision}})
 }
 
 func (h *Handler) GetRevision(w http.ResponseWriter, r *http.Request) {
@@ -219,13 +232,11 @@ func (h *Handler) GetRevision(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	revisionName := chi.URLParam(r, "revisionName")
 
-	v, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	app, ok := h.getMap(w, h.containerAppKey(sub, rg, name), "Microsoft.App/containerApps/revisions", revisionName)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps/revisions", revisionName)
 		return
 	}
 
-	app, _ := v.(map[string]interface{})
 	props, _ := app["properties"].(map[string]interface{})
 	revisionFqdn, _ := props["latestRevisionFqdn"].(string)
 
@@ -243,7 +254,7 @@ func (h *Handler) GetRevision(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	json.NewEncoder(w).Encode(revision)
+	writeJSON(w, revision)
 }
 
 func (h *Handler) StartContainerApp(w http.ResponseWriter, r *http.Request) {
@@ -251,25 +262,25 @@ func (h *Handler) StartContainerApp(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	key := h.containerAppKey(sub, rg, name)
+	app, ok := h.getMap(w, key, "Microsoft.App/containerApps", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
-		return
-	}
-
-	app, ok := v.(map[string]interface{})
-	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
 
 	props, _ := app["properties"].(map[string]interface{})
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	props["provisioningState"] = "Succeeded"
 	app["properties"] = props
-	h.store.Set(h.containerAppKey(sub, rg, name), app)
+	if err := h.store.Put(key, app); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(app)
+	writeJSON(w, app)
 }
 
 func (h *Handler) StopContainerApp(w http.ResponseWriter, r *http.Request) {
@@ -277,25 +288,25 @@ func (h *Handler) StopContainerApp(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	key := h.containerAppKey(sub, rg, name)
+	app, ok := h.getMap(w, key, "Microsoft.App/containerApps", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
-		return
-	}
-
-	app, ok := v.(map[string]interface{})
-	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
 
 	props, _ := app["properties"].(map[string]interface{})
+	if props == nil {
+		props = map[string]interface{}{}
+	}
 	props["provisioningState"] = "Degraded"
 	app["properties"] = props
-	h.store.Set(h.containerAppKey(sub, rg, name), app)
+	if err := h.store.Put(key, app); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(app)
+	writeJSON(w, app)
 }
 
 func (h *Handler) UpdateContainerApp(w http.ResponseWriter, r *http.Request) {
@@ -303,16 +314,16 @@ func (h *Handler) UpdateContainerApp(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	key := h.containerAppKey(sub, rg, name)
+	app, ok := h.getMap(w, key, "Microsoft.App/containerApps", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
-
-	app := v.(map[string]interface{})
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	if tags, ok := input["tags"].(map[string]interface{}); ok {
 		app["tags"] = tags
@@ -320,6 +331,9 @@ func (h *Handler) UpdateContainerApp(w http.ResponseWriter, r *http.Request) {
 
 	if props, ok := input["properties"].(map[string]interface{}); ok {
 		existingProps, _ := app["properties"].(map[string]interface{})
+		if existingProps == nil {
+			existingProps = map[string]interface{}{}
+		}
 		for k, v := range props {
 			if v != nil {
 				existingProps[k] = v
@@ -328,9 +342,12 @@ func (h *Handler) UpdateContainerApp(w http.ResponseWriter, r *http.Request) {
 		app["properties"] = existingProps
 	}
 
-	h.store.Set(h.containerAppKey(sub, rg, name), app)
+	if err := h.store.Put(key, app); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(app)
+	writeJSON(w, app)
 }
 
 func (h *Handler) GetAuthToken(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +355,11 @@ func (h *Handler) GetAuthToken(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	_, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	_, ok, err := h.store.Lookup(h.containerAppKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
@@ -351,7 +372,7 @@ func (h *Handler) GetAuthToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(token)
+	writeJSON(w, token)
 }
 
 func (h *Handler) AnalyzeCustomDomain(w http.ResponseWriter, r *http.Request) {
@@ -359,14 +380,20 @@ func (h *Handler) AnalyzeCustomDomain(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	_, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	_, ok, err := h.store.Lookup(h.containerAppKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	hostname, _ := input["hostname"].(string)
 	if hostname == "" {
@@ -382,7 +409,7 @@ func (h *Handler) AnalyzeCustomDomain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(analysis)
+	writeJSON(w, analysis)
 }
 
 func (h *Handler) ListContainerAppSecrets(w http.ResponseWriter, r *http.Request) {
@@ -390,14 +417,12 @@ func (h *Handler) ListContainerAppSecrets(w http.ResponseWriter, r *http.Request
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	_, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	app, ok := h.getMap(w, h.containerAppKey(sub, rg, name), "Microsoft.App/containerApps", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
 
-	app, _ := h.store.Get(h.containerAppKey(sub, rg, name))
-	props, _ := app.(map[string]any)["properties"].(map[string]any)
+	props, _ := app["properties"].(map[string]any)
 	config, _ := props["configuration"].(map[string]any)
 
 	var secrets []map[string]any
@@ -417,13 +442,16 @@ func (h *Handler) ListContainerAppSecrets(w http.ResponseWriter, r *http.Request
 		secrets = []map[string]any{}
 	}
 
-	json.NewEncoder(w).Encode(map[string]any{"value": secrets})
+	writeJSON(w, map[string]any{"value": secrets})
 }
 
 func (h *Handler) ListContainerAppsBySubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("containerapp:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]any{"value": items})
+	items, ok := h.scanValues(w, "containerapp:"+sub+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]any{"value": items})
 }
 
 func (h *Handler) CreateContainerAppSecrets(w http.ResponseWriter, r *http.Request) {
@@ -431,9 +459,9 @@ func (h *Handler) CreateContainerAppSecrets(w http.ResponseWriter, r *http.Reque
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	_, ok := h.store.Get(h.containerAppKey(sub, rg, name))
+	key := h.containerAppKey(sub, rg, name)
+	app, ok := h.getMap(w, key, "Microsoft.App/containerApps", name)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.App/containerApps", name)
 		return
 	}
 
@@ -442,15 +470,19 @@ func (h *Handler) CreateContainerAppSecrets(w http.ResponseWriter, r *http.Reque
 			Secrets []map[string]any `json:"secrets"`
 		} `json:"properties"`
 	}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
 
 	secrets := input.Properties.Secrets
 	if secrets == nil {
 		secrets = []map[string]any{}
 	}
 
-	app, _ := h.store.Get(h.containerAppKey(sub, rg, name))
-	props, _ := app.(map[string]any)["properties"].(map[string]any)
+	props, _ := app["properties"].(map[string]any)
+	if props == nil {
+		props = map[string]any{}
+	}
 	config, _ := props["configuration"].(map[string]any)
 
 	if config == nil {
@@ -459,8 +491,11 @@ func (h *Handler) CreateContainerAppSecrets(w http.ResponseWriter, r *http.Reque
 
 	config["secrets"] = secrets
 	props["configuration"] = config
-	app.(map[string]any)["properties"] = props
-	h.store.Set(h.containerAppKey(sub, rg, name), app)
+	app["properties"] = props
+	if err := h.store.Put(key, app); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	var response []map[string]any
 	for _, s := range secrets {
@@ -471,5 +506,5 @@ func (h *Handler) CreateContainerAppSecrets(w http.ResponseWriter, r *http.Reque
 		})
 	}
 
-	json.NewEncoder(w).Encode(map[string]any{"value": response})
+	writeJSON(w, map[string]any{"value": response})
 }

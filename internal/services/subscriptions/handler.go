@@ -2,9 +2,11 @@ package subscriptions
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/kewalaka/miniblue/internal/azerr"
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
@@ -38,7 +40,7 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) ListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	subs := []Subscription{defaultSub()}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": subs})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": subs})
 }
 
 func (h *Handler) GetSubscription(w http.ResponseWriter, r *http.Request) {
@@ -46,11 +48,11 @@ func (h *Handler) GetSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := defaultSub()
 	sub.ID = "/subscriptions/" + subId
 	sub.SubscriptionId = subId
-	json.NewEncoder(w).Encode(sub)
+	writeJSON(w, http.StatusOK, sub)
 }
 
 func (h *Handler) ListTenants(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"value": []map[string]interface{}{
 			{
 				"id":          "/tenants/00000000-0000-0000-0000-000000000001",
@@ -67,17 +69,32 @@ func (h *Handler) ListProviders(w http.ResponseWriter, r *http.Request) {
 	for _, ns := range supportedProviders {
 		providers = append(providers, providerEntry(ns))
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": providers})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": providers})
 }
 
 func (h *Handler) GetProvider(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "providerNamespace")
-	json.NewEncoder(w).Encode(providerEntry(ns))
+	writeJSON(w, http.StatusOK, providerEntry(ns))
 }
 
 func (h *Handler) RegisterProvider(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "providerNamespace")
-	json.NewEncoder(w).Encode(providerEntry(ns))
+	writeJSON(w, http.StatusOK, providerEntry(ns))
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("subscriptions: write response: %v", err)
+	}
 }
 
 func defaultSub() Subscription {

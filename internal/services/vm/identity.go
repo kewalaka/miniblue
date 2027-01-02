@@ -34,37 +34,39 @@ func identityStoreKeyFromARMID(armID string) (string, error) {
 
 // resolveIdentityBlock validates the request's identity block against
 // existing identities and returns the block to store, with principalId and
-// clientId resolved per assignment. A nil return with nil error means the VM
-// has no identity ("type": "None" or no block at all).
-func resolveIdentityBlock(s *store.Store, input map[string]interface{}) (map[string]interface{}, error) {
+// clientId resolved per assignment. badReq is non-empty when the request's
+// identity configuration is invalid; err is non-nil only on store failures.
+func resolveIdentityBlock(s *store.Store, input map[string]interface{}) (resolvedBlock map[string]interface{}, badReq string, err error) {
 	block, _ := input["identity"].(map[string]interface{})
 	if block == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	idType, _ := block["type"].(string)
 	if strings.EqualFold(idType, "None") || idType == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	if !strings.EqualFold(idType, "UserAssigned") {
-		return nil, fmt.Errorf("identity type '%s' is not supported; only 'UserAssigned' (or 'None') is available", idType)
+		return nil, fmt.Sprintf("identity type '%s' is not supported; only 'UserAssigned' (or 'None') is available", idType), nil
 	}
 
 	assignments, _ := block["userAssignedIdentities"].(map[string]interface{})
 	if len(assignments) == 0 {
-		return nil, fmt.Errorf("identity type 'UserAssigned' requires at least one entry in userAssignedIdentities")
+		return nil, "identity type 'UserAssigned' requires at least one entry in userAssignedIdentities", nil
 	}
 
 	resolved := make(map[string]interface{}, len(assignments))
 	for armID := range assignments {
-		key, err := identityStoreKeyFromARMID(armID)
-		if err != nil {
-			return nil, err
+		key, keyErr := identityStoreKeyFromARMID(armID)
+		if keyErr != nil {
+			return nil, keyErr.Error(), nil
 		}
-		v, ok := s.Get(key)
+		idRec, ok, storeErr := store.GetAs[map[string]interface{}](s, key)
+		if storeErr != nil {
+			return nil, "", storeErr
+		}
 		if !ok {
-			return nil, fmt.Errorf("the managed identity '%s' could not be found", armID)
+			return nil, fmt.Sprintf("the managed identity '%s' could not be found", armID), nil
 		}
-		idRec, _ := v.(map[string]interface{})
 		idProps, _ := idRec["properties"].(map[string]interface{})
 		entry := map[string]interface{}{}
 		if idProps != nil {
@@ -77,5 +79,5 @@ func resolveIdentityBlock(s *store.Store, input map[string]interface{}) (map[str
 	return map[string]interface{}{
 		"type":                   "UserAssigned",
 		"userAssignedIdentities": resolved,
-	}, nil
+	}, "", nil
 }

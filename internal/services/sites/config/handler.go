@@ -2,7 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -17,6 +20,43 @@ type Handler struct {
 
 func NewHandler(store *store.Store) *Handler {
 	return &Handler{store: store}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("sites/config write response: %v", err)
+	}
+}
+
+func decodeOptionalBody(w http.ResponseWriter, r *http.Request) (map[string]interface{}, bool) {
+	var input map[string]interface{}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return nil, false
+	}
+	return input, true
+}
+
+func (h *Handler) requireSite(w http.ResponseWriter, sub, rg, name, resourceType string) bool {
+	_, ok, err := h.store.Lookup(h.siteKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return false
+	}
+	if !ok {
+		azerr.NotFound(w, resourceType, name)
+		return false
+	}
+	return true
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -63,14 +103,12 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
+	site, ok, err := store.GetAs[map[string]interface{}](h.store, h.siteKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
 		return
 	}
-
-	site, ok := v.(map[string]interface{})
-	if !ok {
+	if !ok || site == nil {
 		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
 		return
 	}
@@ -85,7 +123,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		siteConfig = map[string]interface{}{}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/web",
 		"name":       name + "/config/web",
 		"type":       "Microsoft.Web/sites/config",
@@ -99,18 +137,18 @@ func (h *Handler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
+	site, ok, err := store.GetAs[map[string]interface{}](h.store, h.siteKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !ok || site == nil {
 		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
-
-	site, ok := v.(map[string]interface{})
+	input, ok := decodeOptionalBody(w, r)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
 		return
 	}
 
@@ -129,10 +167,12 @@ func (h *Handler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 
 	props["siteConfig"] = siteConfig
 	site["properties"] = props
-	h.store.Set(h.siteKey(sub, rg, name), site)
+	if err := h.store.Put(h.siteKey(sub, rg, name), site); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/web",
 		"name":       name + "/config/web",
 		"type":       "Microsoft.Web/sites/config",
@@ -146,14 +186,12 @@ func (h *Handler) GetAppSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
+	site, ok, err := store.GetAs[map[string]interface{}](h.store, h.siteKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
 		return
 	}
-
-	site, ok := v.(map[string]interface{})
-	if !ok {
+	if !ok || site == nil {
 		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
 		return
 	}
@@ -168,7 +206,7 @@ func (h *Handler) GetAppSettings(w http.ResponseWriter, r *http.Request) {
 		appSettings = map[string]interface{}{}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/appsettings",
 		"name":       name + "/appsettings",
 		"type":       "Microsoft.Web/sites/config",
@@ -186,18 +224,18 @@ func (h *Handler) UpdateAppSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
+	site, ok, err := store.GetAs[map[string]interface{}](h.store, h.siteKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !ok || site == nil {
 		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
-
-	site, ok := v.(map[string]interface{})
+	input, ok := decodeOptionalBody(w, r)
 	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites/config", name)
 		return
 	}
 
@@ -216,10 +254,12 @@ func (h *Handler) UpdateAppSettings(w http.ResponseWriter, r *http.Request) {
 
 	props["appSettings"] = appSettings
 	site["properties"] = props
-	h.store.Set(h.siteKey(sub, rg, name), site)
+	if err := h.store.Put(h.siteKey(sub, rg, name), site); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/appsettings",
 		"name":       name + "/appsettings",
 		"type":       "Microsoft.Web/sites/config",
@@ -233,63 +273,39 @@ func (h *Handler) GetAzureStorageAccounts(w http.ResponseWriter, r *http.Request
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
 	storageAccounts := map[string]interface{}{}
-	items := h.store.ListByPrefix(h.azureStorageAccountsKey(sub, rg, name))
-	for _, item := range items {
-		if sa, ok := item.(map[string]interface{}); ok {
-			accountName, _ := sa["accountName"].(string)
-			if accountName != "" {
-				storageAccounts[accountName] = sa
-			}
+	entries, err := h.store.Scan(h.azureStorageAccountsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	for _, kv := range entries {
+		var sa map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &sa); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		accountName, _ := sa["accountName"].(string)
+		if accountName != "" {
+			storageAccounts[accountName] = sa
 		}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/azurestorageaccounts",
 		"name":       name + "/azurestorageaccounts",
 		"type":       "Microsoft.Web/sites/config",
 		"kind":       nil,
 		"properties": map[string]interface{}{"azurestorageaccounts": storageAccounts},
 	})
-	_ = v
 }
 
 func (h *Handler) ListAzureStorageAccounts(w http.ResponseWriter, r *http.Request) {
-	sub := chi.URLParam(r, "subscriptionId")
-	rg := chi.URLParam(r, "resourceGroupName")
-	name := chi.URLParam(r, "name")
-
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
-		return
-	}
-
-	storageAccounts := map[string]interface{}{}
-	items := h.store.ListByPrefix(h.azureStorageAccountsKey(sub, rg, name))
-	for _, item := range items {
-		if sa, ok := item.(map[string]interface{}); ok {
-			accountName, _ := sa["accountName"].(string)
-			if accountName != "" {
-				storageAccounts[accountName] = sa
-			}
-		}
-	}
-
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/azurestorageaccounts",
-		"name":       name + "/azurestorageaccounts",
-		"type":       "Microsoft.Web/sites/config",
-		"kind":       nil,
-		"properties": map[string]interface{}{"azurestorageaccounts": storageAccounts},
-	})
-	_ = v
+	h.GetAzureStorageAccounts(w, r)
 }
 
 func (h *Handler) UpdateAzureStorageAccounts(w http.ResponseWriter, r *http.Request) {
@@ -297,14 +313,14 @@ func (h *Handler) UpdateAzureStorageAccounts(w http.ResponseWriter, r *http.Requ
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	inputProps, _ := input["properties"].(map[string]interface{})
 	inputStorageAccounts, _ := inputProps["azurestorageaccounts"].(map[string]interface{})
@@ -339,17 +355,19 @@ func (h *Handler) UpdateAzureStorageAccounts(w http.ResponseWriter, r *http.Requ
 
 		storageAccounts[accountName] = storageEntry
 
-		h.store.Set(h.azureStorageAccountsKey(sub, rg, name)+":"+accountName, storageEntry)
+		if err := h.store.Put(h.azureStorageAccountsKey(sub, rg, name)+":"+accountName, storageEntry); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/azurestorageaccounts",
 		"name":       name + "/azurestorageaccounts",
 		"type":       "Microsoft.Web/sites/config",
 		"kind":       nil,
 		"properties": map[string]interface{}{"azurestorageaccounts": storageAccounts},
 	})
-	_ = v
 }
 
 func (h *Handler) siteKey(sub, rg, name string) string {
@@ -369,13 +387,15 @@ func (h *Handler) GetAuthSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	authSettings, ok := h.store.Get(h.authSettingsKey(sub, rg, name))
+	authSettings, ok, err := store.GetAs[any](h.store, h.authSettingsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		authSettings = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/authsettings",
@@ -397,8 +417,7 @@ func (h *Handler) GetAuthSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(authSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, authSettings)
 }
 
 func (h *Handler) ListAuthSettings(w http.ResponseWriter, r *http.Request) {
@@ -410,14 +429,14 @@ func (h *Handler) UpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -439,11 +458,12 @@ func (h *Handler) UpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.authSettingsKey(sub, rg, name), authSettings)
+	if err := h.store.Put(h.authSettingsKey(sub, rg, name), authSettings); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(authSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, authSettings)
 }
 
 func (h *Handler) backupSettingsKey(sub, rg, site string) string {
@@ -455,13 +475,15 @@ func (h *Handler) GetBackupSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	backupSettings, ok := h.store.Get(h.backupSettingsKey(sub, rg, name))
+	backupSettings, ok, err := store.GetAs[any](h.store, h.backupSettingsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		backupSettings = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/backup",
@@ -478,8 +500,7 @@ func (h *Handler) GetBackupSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(backupSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, backupSettings)
 }
 
 func (h *Handler) UpdateBackupSettings(w http.ResponseWriter, r *http.Request) {
@@ -487,14 +508,14 @@ func (h *Handler) UpdateBackupSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -514,11 +535,12 @@ func (h *Handler) UpdateBackupSettings(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.backupSettingsKey(sub, rg, name), backupSettings)
+	if err := h.store.Put(h.backupSettingsKey(sub, rg, name), backupSettings); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(backupSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, backupSettings)
 }
 
 func (h *Handler) logsSettingsKey(sub, rg, site string) string {
@@ -530,13 +552,15 @@ func (h *Handler) GetLogsSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	logsSettings, ok := h.store.Get(h.logsSettingsKey(sub, rg, name))
+	logsSettings, ok, err := store.GetAs[any](h.store, h.logsSettingsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		logsSettings = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/logs",
@@ -559,8 +583,7 @@ func (h *Handler) GetLogsSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(logsSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, logsSettings)
 }
 
 func (h *Handler) UpdateLogsSettings(w http.ResponseWriter, r *http.Request) {
@@ -568,14 +591,14 @@ func (h *Handler) UpdateLogsSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -602,11 +625,12 @@ func (h *Handler) UpdateLogsSettings(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.logsSettingsKey(sub, rg, name), logsSettings)
+	if err := h.store.Put(h.logsSettingsKey(sub, rg, name), logsSettings); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(logsSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, logsSettings)
 }
 
 func (h *Handler) slotConfigNamesKey(sub, rg, site string) string {
@@ -618,13 +642,15 @@ func (h *Handler) GetSlotConfigNames(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	slotConfigNames, ok := h.store.Get(h.slotConfigNamesKey(sub, rg, name))
+	slotConfigNames, ok, err := store.GetAs[any](h.store, h.slotConfigNamesKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		slotConfigNames = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/slotConfigNames",
@@ -640,8 +666,7 @@ func (h *Handler) GetSlotConfigNames(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(slotConfigNames)
-	_ = v
+	writeJSON(w, http.StatusOK, slotConfigNames)
 }
 
 func (h *Handler) UpdateSlotConfigNames(w http.ResponseWriter, r *http.Request) {
@@ -649,14 +674,14 @@ func (h *Handler) UpdateSlotConfigNames(w http.ResponseWriter, r *http.Request) 
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -676,11 +701,12 @@ func (h *Handler) UpdateSlotConfigNames(w http.ResponseWriter, r *http.Request) 
 		"properties": props,
 	}
 
-	h.store.Set(h.slotConfigNamesKey(sub, rg, name), slotConfigNames)
+	if err := h.store.Put(h.slotConfigNamesKey(sub, rg, name), slotConfigNames); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(slotConfigNames)
-	_ = v
+	writeJSON(w, http.StatusOK, slotConfigNames)
 }
 
 func (h *Handler) metadataKey(sub, rg, site string) string {
@@ -692,13 +718,15 @@ func (h *Handler) GetMetadata(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	metadata, ok := h.store.Get(h.metadataKey(sub, rg, name))
+	metadata, ok, err := store.GetAs[any](h.store, h.metadataKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		metadata = map[string]interface{}{
 			"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/metadata",
@@ -709,8 +737,7 @@ func (h *Handler) GetMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(metadata)
-	_ = v
+	writeJSON(w, http.StatusOK, metadata)
 }
 
 func (h *Handler) UpdateMetadata(w http.ResponseWriter, r *http.Request) {
@@ -718,14 +745,14 @@ func (h *Handler) UpdateMetadata(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -740,11 +767,12 @@ func (h *Handler) UpdateMetadata(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.metadataKey(sub, rg, name), metadata)
+	if err := h.store.Put(h.metadataKey(sub, rg, name), metadata); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(metadata)
-	_ = v
+	writeJSON(w, http.StatusOK, metadata)
 }
 
 func (h *Handler) connectionStringsKey(sub, rg, site string) string {
@@ -756,31 +784,35 @@ func (h *Handler) GetConnectionStrings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
 	connectionStrings := map[string]interface{}{}
-	items := h.store.ListByPrefix(h.connectionStringsKey(sub, rg, name))
-	for _, item := range items {
-		if cs, ok := item.(map[string]interface{}); ok {
-			csName, _ := cs["name"].(string)
-			if csName != "" {
-				connectionStrings[csName] = cs
-			}
+	entries, err := h.store.Scan(h.connectionStringsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	for _, kv := range entries {
+		var cs map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &cs); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		csName, _ := cs["name"].(string)
+		if csName != "" {
+			connectionStrings[csName] = cs
 		}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/connectionstrings",
 		"name":       name + "/connectionstrings",
 		"type":       "Microsoft.Web/sites/config",
 		"kind":       nil,
 		"properties": map[string]interface{}{"connectionStrings": connectionStrings},
 	})
-	_ = v
 }
 
 func (h *Handler) ListConnectionStrings(w http.ResponseWriter, r *http.Request) {
@@ -792,14 +824,14 @@ func (h *Handler) UpdateConnectionStrings(w http.ResponseWriter, r *http.Request
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	inputConnectionStrings, _ := props["connectionStrings"].(map[string]interface{})
@@ -814,17 +846,19 @@ func (h *Handler) UpdateConnectionStrings(w http.ResponseWriter, r *http.Request
 			"type":  connInfo["type"],
 			"value": connInfo["value"],
 		}
-		h.store.Set(h.connectionStringsKey(sub, rg, name)+":"+connName, connectionStrings[connName])
+		if err := h.store.Put(h.connectionStringsKey(sub, rg, name)+":"+connName, connectionStrings[connName]); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/connectionstrings",
 		"name":       name + "/connectionstrings",
 		"type":       "Microsoft.Web/sites/config",
 		"kind":       nil,
 		"properties": map[string]interface{}{"connectionStrings": connectionStrings},
 	})
-	_ = v
 }
 
 func (h *Handler) pushSettingsKey(sub, rg, site string) string {
@@ -836,13 +870,15 @@ func (h *Handler) GetPushSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	pushSettings, ok := h.store.Get(h.pushSettingsKey(sub, rg, name))
+	pushSettings, ok, err := store.GetAs[any](h.store, h.pushSettingsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		pushSettings = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/pushsettings",
@@ -858,8 +894,7 @@ func (h *Handler) GetPushSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(pushSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, pushSettings)
 }
 
 func (h *Handler) UpdatePushSettings(w http.ResponseWriter, r *http.Request) {
@@ -867,14 +902,14 @@ func (h *Handler) UpdatePushSettings(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -894,11 +929,12 @@ func (h *Handler) UpdatePushSettings(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.pushSettingsKey(sub, rg, name), pushSettings)
+	if err := h.store.Put(h.pushSettingsKey(sub, rg, name), pushSettings); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(pushSettings)
-	_ = v
+	writeJSON(w, http.StatusOK, pushSettings)
 }
 
 func (h *Handler) authSettingsV2Key(sub, rg, site string) string {
@@ -910,13 +946,15 @@ func (h *Handler) GetAuthSettingsV2(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	authSettingsV2, ok := h.store.Get(h.authSettingsV2Key(sub, rg, name))
+	authSettingsV2, ok, err := store.GetAs[any](h.store, h.authSettingsV2Key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		authSettingsV2 = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/authsettingsV2",
@@ -959,8 +997,7 @@ func (h *Handler) GetAuthSettingsV2(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(authSettingsV2)
-	_ = v
+	writeJSON(w, http.StatusOK, authSettingsV2)
 }
 
 func (h *Handler) ListAuthSettingsV2(w http.ResponseWriter, r *http.Request) {
@@ -972,14 +1009,14 @@ func (h *Handler) UpdateAuthSettingsV2(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
@@ -1022,11 +1059,12 @@ func (h *Handler) UpdateAuthSettingsV2(w http.ResponseWriter, r *http.Request) {
 		"properties": props,
 	}
 
-	h.store.Set(h.authSettingsV2Key(sub, rg, name), authSettingsV2)
+	if err := h.store.Put(h.authSettingsV2Key(sub, rg, name), authSettingsV2); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(authSettingsV2)
-	_ = v
+	writeJSON(w, http.StatusOK, authSettingsV2)
 }
 
 func (h *Handler) publishingCredentialsKey(sub, rg, site string) string {
@@ -1038,13 +1076,15 @@ func (h *Handler) ListPublishingCredentials(w http.ResponseWriter, r *http.Reque
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.siteKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.Web/sites", name)
+	if !h.requireSite(w, sub, rg, name, "Microsoft.Web/sites") {
 		return
 	}
 
-	publishingCredentials, ok := h.store.Get(h.publishingCredentialsKey(sub, rg, name))
+	publishingCredentials, ok, err := store.GetAs[any](h.store, h.publishingCredentialsKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		publishingCredentials = map[string]interface{}{
 			"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Web/sites/" + name + "/config/publishingcredentials",
@@ -1062,6 +1102,5 @@ func (h *Handler) ListPublishingCredentials(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	json.NewEncoder(w).Encode(publishingCredentials)
-	_ = v
+	writeJSON(w, http.StatusOK, publishingCredentials)
 }

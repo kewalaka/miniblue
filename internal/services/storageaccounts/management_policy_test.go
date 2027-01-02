@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -12,7 +13,11 @@ import (
 )
 
 func TestManagementPolicyPutGetDeleteEchoesPolicy(t *testing.T) {
-	ts := httptest.NewServer(server.New().Handler())
+	srv, err := server.New(server.Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/acct1"
@@ -61,7 +66,9 @@ func TestManagementPolicyPutGetDeleteEchoesPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("DELETE status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
@@ -94,7 +101,11 @@ func sendJSON(t *testing.T, method, url string, body map[string]interface{}) map
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close body: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("%s %s status = %d, want %d", method, url, resp.StatusCode, http.StatusOK)
 	}
@@ -111,7 +122,11 @@ func getJSON(t *testing.T, url string, wantStatus int) map[string]interface{} {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close body: %v", err)
+		}
+	}()
 	if resp.StatusCode != wantStatus {
 		t.Fatalf("GET %s status = %d, want %d", url, resp.StatusCode, wantStatus)
 	}

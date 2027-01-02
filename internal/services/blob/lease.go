@@ -128,7 +128,12 @@ func (h *Handler) handleLease(w http.ResponseWriter, r *http.Request) {
 	blobName := blobNameParam(r)
 
 	// Blob must exist.
-	if _, ok := h.store.Get(h.blobKey(account, container, blobName)); !ok {
+	_, ok, err := h.store.Lookup(h.blobKey(account, container, blobName))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !ok {
 		writeBlobLeaseError(w, http.StatusNotFound, "BlobNotFound",
 			"The specified blob does not exist.")
 		return

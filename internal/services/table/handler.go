@@ -332,7 +332,7 @@ func parseTablesKeyClause(rest string) (string, bool, error) {
 }
 
 // parseEntityKeyClause parses "PartitionKey='...',RowKey='...'" (in either order)
-// from an escaped URL segment, handling URL percent-encoding and OData '' escaping.
+// from an escaped URL segment, handling URL percent-encoding and OData ” escaping.
 func parseEntityKeyClause(inside string) (pk, rk string, err error) {
 	var hasPK, hasRK bool
 	pos := 0
@@ -465,7 +465,7 @@ func (h *Handler) createTableOData(w http.ResponseWriter, r *http.Request, accou
 		TableName: name,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	if err := h.store.Set(metaKey, rec); err != nil {
+	if err := h.store.Put(metaKey, rec); err != nil {
 		h.writeODataError(w, r, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
@@ -599,7 +599,7 @@ func (h *Handler) deleteTableOData(w http.ResponseWriter, r *http.Request, accou
 		h.writeODataError(w, r, http.StatusNotFound, "ResourceNotFound", "The specified resource does not exist.")
 		return
 	}
-	if _, err := h.store.RemoveByPrefix(h.entityPrefix(account, tableName)); err != nil {
+	if _, err := h.store.RemovePrefix(h.entityPrefix(account, tableName)); err != nil {
 		h.writeODataError(w, r, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
@@ -665,7 +665,7 @@ func (h *Handler) insertEntityFromBytes(w http.ResponseWriter, r *http.Request, 
 		ETag:         etag,
 		Properties:   props,
 	}
-	if err := h.store.Set(ek, rec); err != nil {
+	if err := h.store.Put(ek, rec); err != nil {
 		h.writeODataError(w, r, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
@@ -763,7 +763,7 @@ func (h *Handler) replaceEntityOData(w http.ResponseWriter, r *http.Request, acc
 		ETag:         etag,
 		Properties:   sanitizeUserProperties(payload),
 	}
-	if err := h.store.Set(ek, rec); err != nil {
+	if err := h.store.Put(ek, rec); err != nil {
 		h.writeODataError(w, r, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
@@ -840,7 +840,7 @@ func (h *Handler) mergeEntityOData(w http.ResponseWriter, r *http.Request, accou
 		ETag:         etag,
 		Properties:   merged,
 	}
-	if err := h.store.Set(ek, rec); err != nil {
+	if err := h.store.Put(ek, rec); err != nil {
 		h.writeODataError(w, r, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
@@ -1238,4 +1238,3 @@ func (h *Handler) writeODataError(w http.ResponseWriter, r *http.Request, status
 	// Status and headers are already committed.
 	_, _ = w.Write(b)
 }
-

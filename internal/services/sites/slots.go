@@ -2,10 +2,13 @@ package sites
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 func (h *Handler) slotKey(sub, rg, site, slot string) string {
@@ -16,8 +19,12 @@ func (h *Handler) ListSlots(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
-	items := h.store.ListByPrefix(h.slotKey(sub, rg, name, ""))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems(h.slotKey(sub, rg, name, ""))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) buildSlotResponse(sub, rg, siteName, slotName string, input map[string]interface{}) map[string]interface{} {
@@ -63,19 +70,28 @@ func (h *Handler) CreateOrUpdateSlot(w http.ResponseWriter, r *http.Request) {
 	slotName := chi.URLParam(r, "slotName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	slot := h.buildSlotResponse(sub, rg, siteName, slotName, input)
 	k := h.slotKey(sub, rg, siteName, slotName)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, slot)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(slot)
+	if err := h.store.Put(k, slot); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, slot)
 }
 
 func (h *Handler) GetSlot(w http.ResponseWriter, r *http.Request) {
@@ -84,12 +100,16 @@ func (h *Handler) GetSlot(w http.ResponseWriter, r *http.Request) {
 	siteName := chi.URLParam(r, "name")
 	slotName := chi.URLParam(r, "slotName")
 
-	v, ok := h.store.Get(h.slotKey(sub, rg, siteName, slotName))
+	v, ok, err := store.GetAs[any](h.store, h.slotKey(sub, rg, siteName, slotName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Web/sites/slots", slotName)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteSlot(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +118,12 @@ func (h *Handler) DeleteSlot(w http.ResponseWriter, r *http.Request) {
 	siteName := chi.URLParam(r, "name")
 	slotName := chi.URLParam(r, "slotName")
 
-	if !h.store.Delete(h.slotKey(sub, rg, siteName, slotName)) {
+	deleted, err := h.store.Remove(h.slotKey(sub, rg, siteName, slotName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Web/sites/slots", slotName)
 		return
 	}

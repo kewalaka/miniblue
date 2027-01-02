@@ -1,19 +1,45 @@
 package keyvault
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func mustPut(t *testing.T, s *store.Store, key string, val any) {
+	t.Helper()
+	if err := s.Put(key, val); err != nil {
+		t.Fatalf("Put(%q): %v", key, err)
+	}
+}
+
+func keyExists(t *testing.T, s *store.Store, key string) bool {
+	t.Helper()
+	_, ok, err := s.Lookup(key)
+	if err != nil {
+		t.Fatalf("Lookup(%q): %v", key, err)
+	}
+	return ok
+}
+
 func TestCleanupRGMatchesVaultNameCaseInsensitively(t *testing.T) {
-	s := store.NewWithBackend(store.NewMemoryBackend())
+	s := openTestStore(t)
 	h := NewHandler(s)
 
 	// The vault record is keyed lower-case; the data plane keeps whatever
 	// spelling the client used.
-	s.Set(h.vaultKey("sub1", "rg1", "MyVault"), map[string]interface{}{"name": "myvault"})
-	s.Set(h.vaultKey("sub1", "rg2", "kvother"), map[string]interface{}{"name": "kvother"})
+	mustPut(t, s, h.vaultKey("sub1", "rg1", "MyVault"), map[string]interface{}{"name": "myvault"})
+	mustPut(t, s, h.vaultKey("sub1", "rg2", "kvother"), map[string]interface{}{"name": "kvother"})
 
 	doomed := []string{
 		h.key("MyVault", "a"), h.key("myvault", "a"), h.key("MYVAULT", "b"),
@@ -30,37 +56,37 @@ func TestCleanupRGMatchesVaultNameCaseInsensitively(t *testing.T) {
 		h.deletedKey("myvault2", "old"),
 	}
 	for _, k := range append(append([]string{}, doomed...), kept...) {
-		s.Set(k, "x")
+		mustPut(t, s, k, "x")
 	}
 
 	CleanupRG(s, "sub1", "rg1")
 
 	for _, k := range doomed {
-		if s.Exists(k) {
+		if keyExists(t, s, k) {
 			t.Errorf("%s should have been removed", k)
 		}
 	}
 	for _, k := range kept {
-		if !s.Exists(k) {
+		if !keyExists(t, s, k) {
 			t.Errorf("%s should have been kept", k)
 		}
 	}
-	if s.Exists(h.vaultKey("sub1", "rg1", "myvault")) {
+	if keyExists(t, s, h.vaultKey("sub1", "rg1", "myvault")) {
 		t.Error("vault record should have been removed")
 	}
-	if !s.Exists(h.vaultKey("sub1", "rg2", "kvother")) {
+	if !keyExists(t, s, h.vaultKey("sub1", "rg2", "kvother")) {
 		t.Error("vault in another resource group should have been kept")
 	}
 }
 
 func TestCleanupRGWithoutVaultsKeepsSecrets(t *testing.T) {
-	s := store.NewWithBackend(store.NewMemoryBackend())
+	s := openTestStore(t)
 	h := NewHandler(s)
-	s.Set(h.key("orphan", "a"), "x")
+	mustPut(t, s, h.key("orphan", "a"), "x")
 
 	CleanupRG(s, "sub1", "empty")
 
-	if !s.Exists(h.key("orphan", "a")) {
+	if !keyExists(t, s, h.key("orphan", "a")) {
 		t.Error("secrets of vaults outside the resource group should be kept")
 	}
 }

@@ -16,9 +16,9 @@ import (
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
-// A restart must not change what clients read back. The in-memory store keeps
-// live Go structs, so only a save and reload through the file backend shows
-// handlers that type-assert structs, or fields that never reach the snapshot.
+// A restart must not change what clients read back. Every write persists JSON
+// to the state file, and reopening from disk verifies that handlers and
+// payloads survive a server restart.
 //
 // Each read is captured before the restart and compared after it.
 
@@ -86,14 +86,13 @@ func sameBody(a, b []byte) bool {
 
 func startFileServer(t *testing.T, path string) (*httptest.Server, *store.Store) {
 	t.Helper()
-	fb, err := store.NewFileBackend(path)
+	srv, err := server.New(server.Config{StatePath: path})
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := store.NewWithBackend(fb)
-	ts := httptest.NewServer(server.NewWithStore(st).Handler())
+	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts, st
+	return ts, srv.Store()
 }
 
 func restartPut(t *testing.T, url, body string, want int, headers map[string]string) {
@@ -239,7 +238,7 @@ var restartCases = []restartCase{
 func TestRestartRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 
-	ts, st := startFileServer(t, path)
+	ts, _ := startFileServer(t, path)
 	before := map[string]restartResponse{}
 	for _, c := range restartCases {
 		c.setup(t, ts.URL)
@@ -251,12 +250,9 @@ func TestRestartRoundTrip(t *testing.T) {
 			before[c.name+"/"+r.name] = got
 		}
 	}
-	if err := st.Save(); err != nil {
-		t.Fatal(err)
-	}
 	ts.Close()
 
-	ts, st = startFileServer(t, path)
+	ts, st := startFileServer(t, path)
 	for _, c := range restartCases {
 		t.Run(c.name, func(t *testing.T) {
 			for _, r := range c.reads {
@@ -279,12 +275,19 @@ func TestRestartRoundTrip(t *testing.T) {
 		for _, name := range []string{"upload", "copy", "block commit"} {
 			want[string(before["blob/"+name].body)] = true
 		}
-		blobs := st.ListByPrefix("blob:blob:")
+		blobs, err := st.Scan("blob:blob:")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(blobs) != 3 {
 			t.Fatalf("expected 3 blobs after restart, got %d", len(blobs))
 		}
-		for _, v := range blobs {
-			stored, _ := v.(map[string]interface{})["content"].(string)
+		for _, kv := range blobs {
+			var m map[string]interface{}
+			if err := json.Unmarshal(kv.Value, &m); err != nil {
+				t.Fatalf("unmarshal %s: %v", kv.Key, err)
+			}
+			stored, _ := m["content"].(string)
 			content, err := base64.StdEncoding.DecodeString(stored)
 			if err != nil || len(content) == 0 || !want[string(content)] {
 				t.Errorf("blob content after restart = %q (%v), want one of %v", content, err, want)

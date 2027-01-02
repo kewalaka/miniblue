@@ -14,7 +14,7 @@ func sbARMBase(ts *httptest.Server) string {
 }
 
 func TestServiceBusARMNamespaceCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := sbARMBase(ts) + "/" + sbNS
 
@@ -47,7 +47,7 @@ func TestServiceBusARMNamespaceCRUD(t *testing.T) {
 }
 
 func TestServiceBusARMNamespaceList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := sbARMBase(ts)
 
@@ -66,7 +66,7 @@ func TestServiceBusARMNamespaceList(t *testing.T) {
 }
 
 func TestServiceBusARMNamespaceNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := sbARMBase(ts) + "/nonexistent"
 
@@ -76,7 +76,7 @@ func TestServiceBusARMNamespaceNotFound(t *testing.T) {
 }
 
 func TestServiceBusARMNamespaceDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := sbARMBase(ts) + "/ns-to-delete"
 
@@ -92,7 +92,7 @@ func TestServiceBusARMNamespaceDelete(t *testing.T) {
 }
 
 func TestServiceBusARMQueueCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	nsBase := sbARMBase(ts) + "/" + sbNS
 	doRequest(t, "PUT", nsBase, `{}`).Body.Close()
@@ -138,7 +138,7 @@ func TestServiceBusARMQueueCRUD(t *testing.T) {
 }
 
 func TestServiceBusARMTopicCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	nsBase := sbARMBase(ts) + "/" + sbNS
 	doRequest(t, "PUT", nsBase, `{}`).Body.Close()
@@ -180,7 +180,7 @@ func TestServiceBusARMTopicCRUD(t *testing.T) {
 }
 
 func TestServiceBusARMResponseHasID(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := sbARMBase(ts) + "/myns"
 

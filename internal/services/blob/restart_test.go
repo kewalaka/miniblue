@@ -3,14 +3,28 @@ package blob
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kewalaka/miniblue/internal/store"
-	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
+
+func openRestartStore(t *testing.T) (*store.Store, func() *store.Store) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	open := func() *store.Store {
+		t.Helper()
+		st, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	return open(), open
+}
 
 func do(s *store.Store, method, path string, hdr map[string]string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
@@ -28,7 +42,7 @@ func do(s *store.Store, method, path string, hdr map[string]string) *httptest.Re
 // Blob content is not asserted: it is not persisted yet (Blob.Content is
 // tagged json:"-").
 func TestHandlersAfterRestart(t *testing.T) {
-	s, restart := storetest.NewFile(t)
+	s, restart := openRestartStore(t)
 	const (
 		account   = "/blob/acct"
 		container = account + "/c1"

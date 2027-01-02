@@ -106,6 +106,28 @@ func clusterPrefixSub(sub string) string {
 	return "aks:cluster:" + sub + ":"
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[aks] failed to write JSON response: %v", err)
+	}
+}
+
+func (h *Handler) scanClusters(prefix string) ([]interface{}, error) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -127,7 +149,11 @@ func (h *Handler) CreateOrUpdateCluster(w http.ResponseWriter, r *http.Request) 
 	}
 
 	key := clusterKey(sub, rg, name)
-	_, exists := h.store.Get(key)
+	_, exists, err := h.store.Lookup(key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	cluster := buildClusterResponse(sub, rg, name, input)
 
@@ -154,14 +180,17 @@ func (h *Handler) CreateOrUpdateCluster(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	h.store.Set(key, cluster)
+	if err := h.store.Put(key, cluster); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	_ = json.NewEncoder(w).Encode(stripInternalFields(cluster))
+	writeJSON(w, stripInternalFields(cluster))
 }
 
 func (h *Handler) GetCluster(w http.ResponseWriter, r *http.Request) {
@@ -169,12 +198,16 @@ func (h *Handler) GetCluster(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "clusterName")
 
-	v, ok := h.store.Get(clusterKey(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, clusterKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerService/managedClusters", name)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(stripInternalFields(v))
+	writeJSON(w, stripInternalFields(v))
 }
 
 func (h *Handler) DeleteCluster(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +216,11 @@ func (h *Handler) DeleteCluster(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "clusterName")
 
 	key := clusterKey(sub, rg, name)
-	v, ok := h.store.Get(key)
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerService/managedClusters", name)
 		return
@@ -197,21 +234,32 @@ func (h *Handler) DeleteCluster(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.store.Delete(key)
+	if _, err := h.store.Remove(key); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) ListClustersInRG(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix(clusterPrefixRG(sub, rg))
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"value": stripInternalFieldsList(items)})
+	items, err := h.scanClusters(clusterPrefixRG(sub, rg))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": stripInternalFieldsList(items)})
 }
 
 func (h *Handler) ListClustersInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix(clusterPrefixSub(sub))
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"value": stripInternalFieldsList(items)})
+	items, err := h.scanClusters(clusterPrefixSub(sub))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": stripInternalFieldsList(items)})
 }
 
 // Shutdown deletes every real backend container before miniblue exits.
@@ -220,7 +268,11 @@ func (h *Handler) Shutdown(ctx context.Context) {
 	if !h.realMode {
 		return
 	}
-	clusters := h.store.ListByPrefix("aks:cluster:")
+	clusters, err := h.scanClusters("aks:cluster:")
+	if err != nil {
+		log.Printf("[aks] shutdown scan failed: %v", err)
+		return
+	}
 	if len(clusters) == 0 {
 		return
 	}
@@ -263,7 +315,11 @@ func (h *Handler) writeKubeconfigResponse(w http.ResponseWriter, r *http.Request
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "clusterName")
 
-	v, ok := h.store.Get(clusterKey(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, clusterKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerService/managedClusters", name)
 		return
@@ -298,7 +354,7 @@ func (h *Handler) writeKubeconfigResponse(w http.ResponseWriter, r *http.Request
 			},
 		},
 	}
-	_ = json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }
 
 func (h *Handler) ListAgentPools(w http.ResponseWriter, r *http.Request) {
@@ -306,12 +362,16 @@ func (h *Handler) ListAgentPools(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "clusterName")
 
-	v, ok := h.store.Get(clusterKey(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, clusterKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerService/managedClusters", name)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"value": agentPoolsFromCluster(v, sub, rg, name),
 	})
 }
@@ -322,7 +382,11 @@ func (h *Handler) GetAgentPool(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "clusterName")
 	pool := chi.URLParam(r, "poolName")
 
-	v, ok := h.store.Get(clusterKey(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, clusterKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.ContainerService/managedClusters", name)
 		return
@@ -330,7 +394,7 @@ func (h *Handler) GetAgentPool(w http.ResponseWriter, r *http.Request) {
 	for _, p := range agentPoolsFromCluster(v, sub, rg, name) {
 		pm, _ := p.(map[string]interface{})
 		if pm != nil && pm["name"] == pool {
-			_ = json.NewEncoder(w).Encode(pm)
+			writeJSON(w, pm)
 			return
 		}
 	}

@@ -27,7 +27,7 @@ func TestAzureHeaders_SkipPollingDelay(t *testing.T) {
 
 func TestHandler_SendsSkipPollingDelay(t *testing.T) {
 	w := httptest.NewRecorder()
-	New().Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	newTestServer(t).Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 
 	if got := w.Header().Get(skipPollingHeader); got != "true" {
 		t.Fatalf("%s = %q, want true", skipPollingHeader, got)
@@ -113,7 +113,7 @@ func TestExtractPrincipal(t *testing.T) {
 }
 
 func TestServerWiresExtractPrincipal(t *testing.T) {
-	s := New()
+	s := newTestServer(t)
 	var got arm.Principal
 	s.router.Get("/_test/principal", func(w http.ResponseWriter, r *http.Request) {
 		got = arm.PrincipalFrom(r.Context())

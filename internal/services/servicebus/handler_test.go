@@ -12,16 +12,15 @@ import (
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
-// A persistent store carries a meta:schema stamp, which sorts before the sb:
-// keys. Receive must not return it in place of a message.
+// Receive must only return entries matching the queue message prefix, ignoring
+// unrelated keys that sort before sb:msg:.
 func TestReceiveMessageIgnoresSchemaStamp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	fb, err := store.NewFileBackend(path)
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatalf("open state file: %v", err)
 	}
-	st := store.NewWithBackend(fb)
-	if err := store.CheckSchema(st, path); err != nil {
+	if err := st.Put("meta:schema", 2); err != nil {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()

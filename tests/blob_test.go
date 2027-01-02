@@ -10,7 +10,7 @@ import (
 )
 
 func TestBlobStorageCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount"
 
@@ -42,7 +42,7 @@ func TestBlobStorageCRUD(t *testing.T) {
 }
 
 func TestBlobListContentLength(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 
@@ -105,7 +105,7 @@ func TestBlobListContentLength(t *testing.T) {
 }
 
 func TestBlobListDelimiterReturnsBlobPrefixForPulumiProjectStacks(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 
@@ -142,7 +142,7 @@ func TestBlobListDelimiterReturnsBlobPrefixForPulumiProjectStacks(t *testing.T) 
 }
 
 func TestBlobNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/blob/acct/container/nope.txt", "")
@@ -151,7 +151,7 @@ func TestBlobNotFound(t *testing.T) {
 }
 
 func TestBlobDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 
@@ -173,7 +173,7 @@ func TestBlobDelete(t *testing.T) {
 // parent ARM mux's NotFound (which would emit an "InvalidResourceType" JSON
 // error and break Terraform's azurerm backend — see issue #14).
 func TestBlobNestedPath(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 	nested := base + "/demo/terraform.tfstate"
@@ -209,7 +209,7 @@ func TestBlobNestedPath(t *testing.T) {
 }
 
 func TestBlobHeadEncodedPathCreationTime(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 	encoded := base + "/.pulumi%2Fmeta.yaml"
@@ -256,7 +256,7 @@ func TestBlobHeadEncodedPathCreationTime(t *testing.T) {
 // fallback. This is exactly the third request Terraform's azurerm backend
 // issues during Lock().
 func TestBlobNestedPathLease(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 	nested := base + "/demo/terraform.tfstate"
@@ -292,7 +292,7 @@ func TestBlobNestedPathLease(t *testing.T) {
 // path issues GetProperties (HEAD) on the state blob and treats a clean 404
 // as "blob doesn't exist yet, create it".
 func TestBlobNotFoundTerminatesResponse(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/myaccount/mycontainer"
 
@@ -326,7 +326,7 @@ func TestBlobNotFoundTerminatesResponse(t *testing.T) {
 }
 
 func TestBlobSDKParityStatusAndRange(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/blob/devstoreaccount1/sdkcont"
 

@@ -15,7 +15,7 @@ const (
 )
 
 func TestPolicyDefinitionLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	path := ts.URL + pdBase + "/Deny-Locations"
 
@@ -59,7 +59,7 @@ func TestPolicyDefinitionLifecycle(t *testing.T) {
 }
 
 func TestPolicyDefinitionRequestValidation(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "PUT", ts.URL+pdBase+"/x", pdBody)
@@ -82,7 +82,7 @@ func TestPolicyDefinitionRequestValidation(t *testing.T) {
 // Only subscription scope is registered; other scopes fall through to the
 // existing handlers (here the authorization middleware, which 404s them).
 func TestPolicyDefinitionOnlyAtSubscriptionScope(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	for _, p := range []string{
@@ -94,7 +94,7 @@ func TestPolicyDefinitionOnlyAtSubscriptionScope(t *testing.T) {
 }
 
 func TestPolicyDefinitionCoexistsWithRoleDefinitions(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	expectStatus(t, doRequest(t, "PUT", ts.URL+pdBase+"/x"+pdAPI, pdBody), http.StatusCreated)
@@ -102,16 +102,11 @@ func TestPolicyDefinitionCoexistsWithRoleDefinitions(t *testing.T) {
 	expectStatus(t, resp, http.StatusOK)
 }
 
-func TestPolicyDefinitionServiceFilterAndReset(t *testing.T) {
-	ts := setupServer()
+func TestPolicyDefinitionReset(t *testing.T) {
+	ts := setupServer(t)
+	defer ts.Close()
 	path := ts.URL + pdBase + "/x" + pdAPI
 	expectStatus(t, doRequest(t, "PUT", path, pdBody), http.StatusCreated)
 	expectStatus(t, doRequest(t, "POST", ts.URL+"/_miniblue/reset", ""), http.StatusOK)
 	expectStatus(t, doRequest(t, "GET", path, ""), http.StatusNotFound)
-	ts.Close()
-
-	t.Setenv("SERVICES", "resourcegroups")
-	ts = setupServer()
-	defer ts.Close()
-	expectStatus(t, doRequest(t, "PUT", ts.URL+pdBase+"/x"+pdAPI, pdBody), http.StatusNotFound)
 }

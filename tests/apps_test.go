@@ -5,7 +5,7 @@ import (
 )
 
 func TestContainerAppCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -43,7 +43,7 @@ func TestContainerAppCRUD(t *testing.T) {
 }
 
 func TestContainerAppList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -63,7 +63,7 @@ func TestContainerAppList(t *testing.T) {
 }
 
 func TestContainerAppStartStop(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -80,7 +80,7 @@ func TestContainerAppStartStop(t *testing.T) {
 }
 
 func TestContainerAppRevisions(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -99,7 +99,7 @@ func TestContainerAppRevisions(t *testing.T) {
 }
 
 func TestContainerAppGetAuthToken(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -117,7 +117,7 @@ func TestContainerAppGetAuthToken(t *testing.T) {
 }
 
 func TestContainerAppAnalyzeCustomDomain(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -135,7 +135,7 @@ func TestContainerAppAnalyzeCustomDomain(t *testing.T) {
 }
 
 func TestContainerAppListBySubscription(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/providers/Microsoft.App/containerApps"
 	av := "?api-version=2023-09-01"
@@ -156,7 +156,7 @@ func TestContainerAppListBySubscription(t *testing.T) {
 }
 
 func TestManagedEnvironmentCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/managedEnvironments"
 	av := "?api-version=2023-09-01"
@@ -185,7 +185,7 @@ func TestManagedEnvironmentCRUD(t *testing.T) {
 }
 
 func TestContainerAppWithEnvironment(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	envBase := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/managedEnvironments"
 	appBase := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.App/containerApps"

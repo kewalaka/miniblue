@@ -5,7 +5,7 @@ import (
 )
 
 func TestResourceGroupCreate(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourcegroups"
 
@@ -26,7 +26,7 @@ func TestResourceGroupCreate(t *testing.T) {
 }
 
 func TestResourceGroupCreateDuplicate(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourcegroups/myRG?api-version=2023-07-01"
 
@@ -42,7 +42,7 @@ func TestResourceGroupCreateDuplicate(t *testing.T) {
 }
 
 func TestResourceGroupUpdate(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourcegroups/myRG?api-version=2023-07-01"
 
@@ -63,7 +63,7 @@ func TestResourceGroupUpdate(t *testing.T) {
 }
 
 func TestResourceGroupNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "GET", ts.URL+"/subscriptions/sub1/resourcegroups/nope?api-version=2023-07-01", "")
@@ -77,7 +77,7 @@ func TestResourceGroupNotFound(t *testing.T) {
 }
 
 func TestResourceGroupCheckExistence(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourcegroups"
 
@@ -95,7 +95,7 @@ func TestResourceGroupCheckExistence(t *testing.T) {
 }
 
 func TestResourceGroupDeleteCascade(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-07-01"
@@ -122,7 +122,7 @@ func TestResourceGroupDeleteCascade(t *testing.T) {
 }
 
 func TestResourceGroupDeleteCascadeKeyVault(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-07-01"
@@ -181,7 +181,7 @@ func TestResourceGroupDeleteCascadeKeyVault(t *testing.T) {
 // A case-only PATCH rewrites the stored vault name, but secrets written on the
 // path form keep the original spelling; the cascade must still remove them.
 func TestResourceGroupDeleteCascadeKeyVaultCaseRename(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-07-01"
@@ -213,7 +213,7 @@ func TestResourceGroupDeleteCascadeKeyVaultCaseRename(t *testing.T) {
 }
 
 func TestResourceGroupMissingLocation(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "PUT", ts.URL+"/subscriptions/sub1/resourcegroups/bad?api-version=2023-07-01", `{}`)

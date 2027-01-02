@@ -5,14 +5,29 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/server"
 )
 
-func setupServer() *httptest.Server {
-	srv := server.New()
-	return httptest.NewServer(srv.Handler())
+func setupServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return setupServerWithConfig(t, server.Config{})
+}
+
+func setupServerWithConfig(t *testing.T, cfg server.Config) *httptest.Server {
+	t.Helper()
+	if cfg.StatePath == "" {
+		cfg.StatePath = filepath.Join(t.TempDir(), "state.json")
+	}
+	srv, err := server.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts
 }
 
 // ---------- helpers ----------

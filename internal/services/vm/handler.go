@@ -83,13 +83,23 @@ func (h *Handler) Register(r chi.Router) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-func (h *Handler) getVM(sub, rg, name string) (map[string]interface{}, bool) {
-	v, ok := h.store.Get(vmKey(sub, rg, name))
-	if !ok {
-		return nil, false
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	rec, ok := v.(map[string]interface{})
-	return rec, ok
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("[vm] write response: %v", err)
+	}
+}
+
+func (h *Handler) getVM(sub, rg, name string) (map[string]interface{}, bool, error) {
+	return store.GetAs[map[string]interface{}](h.store, vmKey(sub, rg, name))
 }
 
 // refreshVM reconciles the stored power state with the real container state,
@@ -113,15 +123,22 @@ func (h *Handler) refreshVM(rec map[string]interface{}) {
 	}
 }
 
-func (h *Handler) serviceRecords(sub, rg, vmName string) []map[string]interface{} {
-	items := h.store.ListByPrefix("vmsvc:" + sub + ":" + rg + ":" + vmName + ":")
-	out := make([]map[string]interface{}, 0, len(items))
-	for _, it := range items {
-		if rec, ok := it.(map[string]interface{}); ok {
+func (h *Handler) serviceRecords(sub, rg, vmName string) ([]map[string]interface{}, error) {
+	entries, err := h.store.Scan("vmsvc:" + sub + ":" + rg + ":" + vmName + ":")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]interface{}, 0, len(entries))
+	for _, kv := range entries {
+		var rec map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &rec); err != nil {
+			return nil, err
+		}
+		if rec != nil {
 			out = append(out, rec)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func dockerUnavailable(w http.ResponseWriter) {
@@ -170,21 +187,34 @@ func (h *Handler) writeVM(w http.ResponseWriter, r *http.Request, patch bool) {
 		return
 	}
 
-	if !h.store.Exists("rg:" + sub + ":" + rg) {
+	_, rgExists, err := h.store.Lookup("rg:" + sub + ":" + rg)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !rgExists {
 		azerr.WriteError(w, http.StatusNotFound, "ResourceGroupNotFound",
 			"Resource group '"+rg+"' could not be found.")
 		return
 	}
 
-	existing, exists := h.getVM(sub, rg, name)
+	existing, exists, err := h.getVM(sub, rg, name)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if patch && !exists {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", name)
 		return
 	}
 
-	identityBlock, err := resolveIdentityBlock(h.store, input)
+	identityBlock, badReq, err := resolveIdentityBlock(h.store, input)
 	if err != nil {
-		azerr.BadRequest(w, err.Error())
+		azerr.Write(w, err)
+		return
+	}
+	if badReq != "" {
+		azerr.BadRequest(w, badReq)
 		return
 	}
 	_, hasIdentity := input["identity"]
@@ -208,9 +238,14 @@ func (h *Handler) writeVM(w http.ResponseWriter, r *http.Request, patch bool) {
 	}
 
 	rec := buildVMRecord(sub, rg, name, input, existing, image)
-	if disk := osDiskConflict(h.store, sub, rg, suppliedManagedDisk, rec); disk != "" {
+	diskConflict, err := osDiskConflict(h.store, sub, rg, suppliedManagedDisk, rec)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if diskConflict != "" {
 		azerr.WriteError(w, http.StatusConflict, "OperationNotAllowed",
-			"Disk "+disk+" already exists in resource group "+rg+". Only CreateOption.Attach is supported.")
+			"Disk "+diskConflict+" already exists in resource group "+rg+". Only CreateOption.Attach is supported.")
 		return
 	}
 	if hasIdentity {
@@ -240,14 +275,22 @@ func (h *Handler) writeVM(w http.ResponseWriter, r *http.Request, patch bool) {
 			}
 			appendProvisionEvent(rec, "compute environment started (container %s)", vmContainerName(rg, name))
 		}
-		h.store.Set(secretKey(secret), map[string]interface{}{"vmKey": key})
+		if err := h.store.Put(secretKey(secret), map[string]interface{}{"vmKey": key}); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
 
-	h.store.Set(key, rec)
-	syncDependencies(h.store, sub, rg, suppliedManagedDisk, rec)
+	if err := h.store.Put(key, rec); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := syncDependencies(h.store, sub, rg, suppliedManagedDisk, rec); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(vmView(rec, false))
+	writeJSON(w, status, vmView(rec, false))
 }
 
 // startContainer creates the VM's network and container. It fails fast and
@@ -281,15 +324,22 @@ func (h *Handler) GetVM(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vmName")
 
-	rec, ok := h.getVM(sub, rg, name)
+	rec, ok, err := h.getVM(sub, rg, name)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", name)
 		return
 	}
 	h.refreshVM(rec)
-	h.store.Set(vmKey(sub, rg, name), rec)
+	if err := h.store.Put(vmKey(sub, rg, name), rec); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	expand := strings.EqualFold(r.URL.Query().Get("$expand"), "instanceView")
-	json.NewEncoder(w).Encode(vmView(rec, expand))
+	writeJSON(w, http.StatusOK, vmView(rec, expand))
 }
 
 func (h *Handler) GetInstanceView(w http.ResponseWriter, r *http.Request) {
@@ -297,27 +347,39 @@ func (h *Handler) GetInstanceView(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vmName")
 
-	rec, ok := h.getVM(sub, rg, name)
+	rec, ok, err := h.getVM(sub, rg, name)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", name)
 		return
 	}
 	h.refreshVM(rec)
-	json.NewEncoder(w).Encode(instanceViewFor(powerState(rec)))
+	writeJSON(w, http.StatusOK, instanceViewFor(powerState(rec)))
 }
 
 func (h *Handler) listVMs(w http.ResponseWriter, prefix string) {
-	items := h.store.ListByPrefix(prefix)
-	value := make([]interface{}, 0, len(items))
-	for _, it := range items {
-		rec, ok := it.(map[string]interface{})
-		if !ok {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	value := make([]interface{}, 0, len(entries))
+	for _, kv := range entries {
+		var rec map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &rec); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		if rec == nil {
 			continue
 		}
 		h.refreshVM(rec)
 		value = append(value, publicView(rec))
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": value})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": value})
 }
 
 func (h *Handler) ListVMs(w http.ResponseWriter, r *http.Request) {
@@ -336,14 +398,23 @@ func (h *Handler) DeleteVM(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vmName")
 
-	rec, ok := h.getVM(sub, rg, name)
+	rec, ok, err := h.getVM(sub, rg, name)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", name)
 		return
 	}
 
 	if h.dockerAvail {
-		for _, svc := range h.serviceRecords(sub, rg, name) {
+		services, err := h.serviceRecords(sub, rg, name)
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		for _, svc := range services {
 			if cn, _ := svc["_containerName"].(string); cn != "" {
 				dockerRemove(cn)
 			}
@@ -354,13 +425,28 @@ func (h *Handler) DeleteVM(w http.ResponseWriter, r *http.Request) {
 
 	// Attached user disks and NICs survive the VM; only the auto-created OS
 	// disk goes with it.
-	removeDependencies(h.store, sub, rg, rec)
-	h.store.DeleteByPrefix("vmsvc:" + sub + ":" + rg + ":" + name + ":")
-	h.store.DeleteByPrefix(extensionKey(sub, rg, name, ""))
-	if secret, _ := rec["_identitySecret"].(string); secret != "" {
-		h.store.Delete(secretKey(secret))
+	if err := removeDependencies(h.store, sub, rg, rec); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	h.store.Delete(vmKey(sub, rg, name))
+	if _, err := h.store.RemovePrefix("vmsvc:" + sub + ":" + rg + ":" + name + ":"); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if _, err := h.store.RemovePrefix(extensionKey(sub, rg, name, "")); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if secret, _ := rec["_identitySecret"].(string); secret != "" {
+		if _, err := h.store.Remove(secretKey(secret)); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+	}
+	if _, err := h.store.Remove(vmKey(sub, rg, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -387,7 +473,11 @@ func (h *Handler) powerAction(w http.ResponseWriter, r *http.Request, action str
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vmName")
 
-	rec, ok := h.getVM(sub, rg, name)
+	rec, ok, err := h.getVM(sub, rg, name)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", name)
 		return
@@ -407,18 +497,26 @@ func (h *Handler) powerAction(w http.ResponseWriter, r *http.Request, action str
 	}
 
 	appendProvisionEvent(rec, "power action %s completed (state %s)", action, powerState(rec))
-	h.store.Set(vmKey(sub, rg, name), rec)
-	json.NewEncoder(w).Encode(publicView(rec))
+	if err := h.store.Put(vmKey(sub, rg, name), rec); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, publicView(rec))
 }
 
 func (h *Handler) applyContainerPower(rec map[string]interface{}, sub, rg, name, action string) error {
 	containerName := vmContainerName(rg, name)
-	services := h.serviceRecords(sub, rg, name)
+	services, err := h.serviceRecords(sub, rg, name)
+	if err != nil {
+		return err
+	}
 
 	stop := func() error {
 		for _, svc := range services {
 			if cn, _ := svc["_containerName"].(string); cn != "" {
-				dockerStop(cn)
+				if stopErr := dockerStop(cn); stopErr != nil {
+					log.Printf("[vm] stop service container %s: %v", cn, stopErr)
+				}
 			}
 		}
 		return dockerStop(containerName)
@@ -429,7 +527,9 @@ func (h *Handler) applyContainerPower(rec map[string]interface{}, sub, rg, name,
 		}
 		for _, svc := range services {
 			if cn, _ := svc["_containerName"].(string); cn != "" {
-				dockerStart(cn)
+				if startErr := dockerStart(cn); startErr != nil {
+					log.Printf("[vm] start service container %s: %v", cn, startErr)
+				}
 			}
 		}
 		return nil
@@ -437,7 +537,6 @@ func (h *Handler) applyContainerPower(rec map[string]interface{}, sub, rg, name,
 
 	h.refreshVM(rec)
 	running := powerState(rec) == stateRunning
-	var err error
 	switch action {
 	case "start":
 		if !running {
@@ -448,7 +547,9 @@ func (h *Handler) applyContainerPower(rec map[string]interface{}, sub, rg, name,
 			err = stop()
 		}
 	case "restart", "redeploy":
-		stop()
+		if stopErr := stop(); stopErr != nil {
+			log.Printf("[vm] stop container before %s: %v", action, stopErr)
+		}
 		err = start()
 	}
 	if err == nil {

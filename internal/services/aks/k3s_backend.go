@@ -3,6 +3,7 @@ package aks
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -86,7 +87,9 @@ func (b *k3sBackend) Create(sub, rg, clusterName string) (*backendHandle, error)
 	name := b.containerName(sub, rg, clusterName)
 
 	// Idempotent PUT: tear down any prior container with the same name.
-	_ = exec.Command("docker", "rm", "-f", name).Run()
+	if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil && !strings.Contains(string(out), "No such container") {
+		log.Printf("[aks] pre-create docker rm %s: %v – %s", name, err, strings.TrimSpace(string(out)))
+	}
 
 	port, err := freePort()
 	if err != nil {
@@ -113,7 +116,9 @@ func (b *k3sBackend) Create(sub, rg, clusterName string) (*backendHandle, error)
 
 	if err := waitForK3s(name, 60*time.Second); err != nil {
 		// Don't leave a half-started container lying around.
-		_ = exec.Command("docker", "rm", "-f", name).Run()
+		if rmOut, rmErr := exec.Command("docker", "rm", "-f", name).CombinedOutput(); rmErr != nil && !strings.Contains(string(rmOut), "No such container") {
+			log.Printf("[aks] failed-create cleanup docker rm %s: %v – %s", name, rmErr, strings.TrimSpace(string(rmOut)))
+		}
 		return nil, fmt.Errorf("k3s never became ready: %w", err)
 	}
 
@@ -208,7 +213,17 @@ func (b *k3sBackend) Kubeconfig(h *backendHandle, clusterName string) ([]byte, e
 // exist) are removed.
 func (b *k3sBackend) reapOrphans(s *store.Store) {
 	expected := map[string]struct{}{}
-	for _, item := range s.ListByPrefix("aks:cluster:") {
+	kvs, err := s.Scan("aks:cluster:")
+	if err != nil {
+		log.Printf("[aks] startup orphan reap: scan failed: %v", err)
+		return
+	}
+	for _, kv := range kvs {
+		var item map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			log.Printf("[aks] startup orphan reap: decode %s: %v", kv.Key, err)
+			continue
+		}
 		if h := backendHandleFromCluster(item); h != nil && h.ContainerName != "" {
 			expected[h.ContainerName] = struct{}{}
 		}
@@ -228,7 +243,9 @@ func (b *k3sBackend) reapOrphans(s *store.Store) {
 			continue
 		}
 		log.Printf("[aks] reaping orphan k3s container %s (no matching AKS resource in store)", name)
-		_ = exec.Command("docker", "rm", "-f", name).Run()
+		if rmOut, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
+			log.Printf("[aks] reap orphan %s: %v – %s", name, err, strings.TrimSpace(string(rmOut)))
+		}
 	}
 }
 
@@ -239,7 +256,11 @@ func freePort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer l.Close()
+	defer func() {
+		if closeErr := l.Close(); closeErr != nil {
+			log.Printf("[aks] close listener: %v", closeErr)
+		}
+	}()
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 

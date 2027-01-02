@@ -2,6 +2,9 @@ package network
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -135,42 +138,52 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) ListVNetsInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.listVNetsByPrefix("vnet:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.listVNetsByPrefix("vnet:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
-func (h *Handler) listVNetsByPrefix(prefix string) []interface{} {
+func (h *Handler) listVNetsByPrefix(prefix string) ([]interface{}, error) {
 	kvs, err := h.store.Scan(prefix)
 	if err != nil {
-		return []interface{}{}
+		return nil, err
 	}
 	items := make([]interface{}, 0, len(kvs))
 	for _, kv := range kvs {
 		var v interface{}
-		if json.Unmarshal(kv.Value, &v) != nil {
-			continue
+		if err := json.Unmarshal(kv.Value, &v); err != nil {
+			return nil, err
 		}
 		if vnet, ok := v.(map[string]interface{}); ok {
 			if suffix, ok := strings.CutPrefix(kv.Key, "vnet:"); ok {
-				h.populateVNetSubnets(vnet, "subnet:"+suffix+":")
+				if err := h.populateVNetSubnets(vnet, "subnet:"+suffix+":"); err != nil {
+					return nil, err
+				}
 			}
 		}
 		items = append(items, v)
 	}
-	return items
+	return items, nil
 }
 
-func (h *Handler) populateVNetSubnets(vnet map[string]interface{}, subnetPrefix string) {
+func (h *Handler) populateVNetSubnets(vnet map[string]interface{}, subnetPrefix string) error {
 	props, ok := vnet["properties"].(map[string]interface{})
 	if !ok {
-		return
+		return nil
 	}
-	subnetItems := h.store.ListByPrefix(subnetPrefix)
+	subnetItems, err := h.scanItems(subnetPrefix)
+	if err != nil {
+		return err
+	}
 	if len(subnetItems) > 0 {
 		props["subnets"] = subnetItems
 	} else {
 		props["subnets"] = []interface{}{}
 	}
+	return nil
 }
 
 func (h *Handler) vnetKey(sub, rg, name string) string {
@@ -262,39 +275,59 @@ func (h *Handler) CreateOrUpdateVNet(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "vnetName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	vnet := buildVNetResponse(sub, rg, name, input)
 	k := h.vnetKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, vnet)
-	h.persistInlineSubnets(sub, rg, name, input)
-	h.updateVNetSubnets(sub, rg, name)
-	if updated, ok := h.store.Get(k); ok {
-		if updatedVNet, ok := updated.(map[string]interface{}); ok {
-			vnet = updatedVNet
-		}
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, vnet); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.persistInlineSubnets(sub, rg, name, input); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.updateVNetSubnets(sub, rg, name); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	updatedVNet, ok, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if ok {
+		vnet = updatedVNet
 	}
 
+	status := http.StatusCreated
 	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+		status = http.StatusOK
 	}
-	json.NewEncoder(w).Encode(vnet)
+	writeJSON(w, status, vnet)
 }
 
-func (h *Handler) persistInlineSubnets(sub, rg, vnetName string, input map[string]interface{}) {
+func (h *Handler) persistInlineSubnets(sub, rg, vnetName string, input map[string]interface{}) error {
 	props, _ := input["properties"].(map[string]interface{})
 	if props == nil {
-		return
+		return nil
 	}
 	rawSubnets, ok := props["subnets"].([]interface{})
 	if !ok {
-		return
+		return nil
 	}
 
-	h.store.DeleteByPrefix(h.subnetKey(sub, rg, vnetName, ""))
+	if _, err := h.store.RemovePrefix(h.subnetKey(sub, rg, vnetName, "")); err != nil {
+		return err
+	}
 	for _, rawSubnet := range rawSubnets {
 		subnetInput, ok := rawSubnet.(map[string]interface{})
 		if !ok {
@@ -305,8 +338,11 @@ func (h *Handler) persistInlineSubnets(sub, rg, vnetName string, input map[strin
 			continue
 		}
 		subnet := buildSubnetResponse(sub, rg, vnetName, subnetName, subnetInput)
-		h.store.Set(h.subnetKey(sub, rg, vnetName, subnetName), subnet)
+		if err := h.store.Put(h.subnetKey(sub, rg, vnetName, subnetName), subnet); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (h *Handler) GetVNet(w http.ResponseWriter, r *http.Request) {
@@ -314,39 +350,54 @@ func (h *Handler) GetVNet(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vnetName")
 
-	v, ok := h.store.Get(h.vnetKey(sub, rg, name))
+	vnet, ok, err := store.GetAs[map[string]interface{}](h.store, h.vnetKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/virtualNetworks", name)
 		return
 	}
 
 	// Re-populate subnets from the store
-	if vnet, ok := v.(map[string]interface{}); ok {
-		h.populateVNetSubnets(vnet, h.subnetKey(sub, rg, name, ""))
-		json.NewEncoder(w).Encode(vnet)
+	if err := h.populateVNetSubnets(vnet, h.subnetKey(sub, rg, name, "")); err != nil {
+		azerr.Write(w, err)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, vnet)
 }
 
 func (h *Handler) DeleteVNet(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "vnetName")
-	if !h.store.Delete(h.vnetKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.vnetKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/virtualNetworks", name)
 		return
 	}
 	// Clean up subnets
-	h.store.DeleteByPrefix(h.subnetKey(sub, rg, name, ""))
+	if _, err := h.store.RemovePrefix(h.subnetKey(sub, rg, name, "")); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
 func (h *Handler) ListVNets(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.listVNetsByPrefix("vnet:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.listVNetsByPrefix("vnet:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 // buildSubnetResponse builds a raw map matching the Azure 2023-11-01 subnet schema exactly.
@@ -425,26 +476,43 @@ func (h *Handler) CreateOrUpdateSubnet(w http.ResponseWriter, r *http.Request) {
 	vnetName := chi.URLParam(r, "vnetName")
 	subnetName := chi.URLParam(r, "subnetName")
 
-	if !h.store.Exists(h.vnetKey(sub, rg, vnetName)) {
+	_, vnetExists, err := h.store.Lookup(h.vnetKey(sub, rg, vnetName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !vnetExists {
 		azerr.NotFound(w, "Microsoft.Network/virtualNetworks", vnetName)
 		return
 	}
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	subnet := buildSubnetResponse(sub, rg, vnetName, subnetName, input)
 	k := h.subnetKey(sub, rg, vnetName, subnetName)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, subnet)
-	h.updateVNetSubnets(sub, rg, vnetName)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(subnet)
+	if err := h.store.Put(k, subnet); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.updateVNetSubnets(sub, rg, vnetName); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, subnet)
 }
 
 func (h *Handler) GetSubnet(w http.ResponseWriter, r *http.Request) {
@@ -453,12 +521,16 @@ func (h *Handler) GetSubnet(w http.ResponseWriter, r *http.Request) {
 	vnetName := chi.URLParam(r, "vnetName")
 	subnetName := chi.URLParam(r, "subnetName")
 
-	v, ok := h.store.Get(h.subnetKey(sub, rg, vnetName, subnetName))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.subnetKey(sub, rg, vnetName, subnetName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/virtualNetworks/subnets", subnetName)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteSubnet(w http.ResponseWriter, r *http.Request) {
@@ -467,12 +539,20 @@ func (h *Handler) DeleteSubnet(w http.ResponseWriter, r *http.Request) {
 	vnetName := chi.URLParam(r, "vnetName")
 	subnetName := chi.URLParam(r, "subnetName")
 
-	if !h.store.Delete(h.subnetKey(sub, rg, vnetName, subnetName)) {
+	deleted, err := h.store.Remove(h.subnetKey(sub, rg, vnetName, subnetName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/virtualNetworks/subnets", subnetName)
 		return
 	}
 	// Update the parent VNet's subnets array
-	h.updateVNetSubnets(sub, rg, vnetName)
+	if err := h.updateVNetSubnets(sub, rg, vnetName); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -480,22 +560,25 @@ func (h *Handler) ListSubnets(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	vnetName := chi.URLParam(r, "vnetName")
-	items := h.store.ListByPrefix(h.subnetKey(sub, rg, vnetName, ""))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems(h.subnetKey(sub, rg, vnetName, ""))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 // updateVNetSubnets refreshes the subnets array stored inside the parent VNet.
-func (h *Handler) updateVNetSubnets(sub, rg, vnetName string) {
+func (h *Handler) updateVNetSubnets(sub, rg, vnetName string) error {
 	vk := h.vnetKey(sub, rg, vnetName)
-	v, ok := h.store.Get(vk)
-	if !ok {
-		return
+	vnet, ok, err := store.GetAs[map[string]interface{}](h.store, vk)
+	if err != nil || !ok {
+		return err
 	}
-	vnet, ok := v.(map[string]interface{})
-	if !ok {
-		return
+	subnetItems, err := h.scanItems(h.subnetKey(sub, rg, vnetName, ""))
+	if err != nil {
+		return err
 	}
-	subnetItems := h.store.ListByPrefix(h.subnetKey(sub, rg, vnetName, ""))
 	if props, ok := vnet["properties"].(map[string]interface{}); ok {
 		if len(subnetItems) > 0 {
 			props["subnets"] = subnetItems
@@ -503,5 +586,36 @@ func (h *Handler) updateVNetSubnets(sub, rg, vnetName string) {
 			props["subnets"] = []interface{}{}
 		}
 	}
-	h.store.Set(vk, vnet)
+	return h.store.Put(vk, vnet)
+}
+
+func (h *Handler) scanItems(prefix string) ([]interface{}, error) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("network: write response: %v", err)
+	}
 }

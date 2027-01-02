@@ -2,6 +2,9 @@ package dns
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -55,10 +58,45 @@ func (h *Handler) Register(r chi.Router) {
 	r.Get("/subscriptions/{subscriptionId}/providers/Microsoft.Network/dnsZones", h.ListZonesInSubscription)
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[dns] failed to write JSON response: %v", err)
+	}
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid request body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (h *Handler) scanValues(w http.ResponseWriter, prefix string) ([]interface{}, bool) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		azerr.Write(w, err)
+		return nil, false
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return nil, false
+		}
+		items = append(items, item)
+	}
+	return items, true
+}
+
 func (h *Handler) ListZonesInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("dns:zone:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "dns:zone:"+sub+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) zoneKey(sub, rg, name string) string {
@@ -75,7 +113,9 @@ func (h *Handler) CreateOrUpdateZone(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "zoneName")
 
 	var zone Zone
-	json.NewDecoder(r.Body).Decode(&zone)
+	if !decodeOptionalJSON(w, r, &zone) {
+		return
+	}
 	zone.ID = "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Network/dnsZones/" + name
 	zone.Name = name
 	zone.Type = "Microsoft.Network/dnsZones"
@@ -86,16 +126,23 @@ func (h *Handler) CreateOrUpdateZone(w http.ResponseWriter, r *http.Request) {
 	zone.Properties.NameServers = []string{"ns1-01.azure-dns.com.", "ns2-01.azure-dns.net."}
 
 	k := h.zoneKey(sub, rg, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	// Count records for this zone
-	zone.Properties.NumberOfRecordSets = h.store.CountByPrefix("dns:record:" + sub + ":" + rg + ":" + name + ":")
-
-	h.store.Set(k, zone)
+	records, err := h.store.Scan("dns:record:" + sub + ":" + rg + ":" + name + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	zone.Properties.NumberOfRecordSets = len(records)
 
 	// Auto-create SOA and NS records (Azure always creates these for new zones)
 	if !exists {
-		soaProps, _ := json.Marshal(map[string]interface{}{
+		soaProps, err := json.Marshal(map[string]interface{}{
 			"TTL": 3600,
 			"SOARecord": map[string]interface{}{
 				"host":         "ns1-01.azure-dns.com.",
@@ -108,27 +155,45 @@ func (h *Handler) CreateOrUpdateZone(w http.ResponseWriter, r *http.Request) {
 			},
 			"fqdn": name + ".",
 		})
-		h.store.Set(h.recordKey(sub, rg, name, "SOA", "@"), RecordSet{
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		if err := h.store.Put(h.recordKey(sub, rg, name, "SOA", "@"), RecordSet{
 			ID:         zone.ID + "/SOA/@",
 			Name:       "@",
 			Type:       "Microsoft.Network/dnsZones/SOA",
 			Properties: json.RawMessage(soaProps),
-		})
+		}); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 
-		nsProps, _ := json.Marshal(map[string]interface{}{
+		nsProps, err := json.Marshal(map[string]interface{}{
 			"TTL":       172800,
 			"NSRecords": []map[string]string{{"nsdname": "ns1-01.azure-dns.com."}, {"nsdname": "ns2-01.azure-dns.net."}},
 			"fqdn":      name + ".",
 		})
-		h.store.Set(h.recordKey(sub, rg, name, "NS", "@"), RecordSet{
+		if err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		if err := h.store.Put(h.recordKey(sub, rg, name, "NS", "@"), RecordSet{
 			ID:         zone.ID + "/NS/@",
 			Name:       "@",
 			Type:       "Microsoft.Network/dnsZones/NS",
 			Properties: json.RawMessage(nsProps),
-		})
+		}); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 
 		zone.Properties.NumberOfRecordSets = 2
-		h.store.Set(k, zone)
+	}
+
+	if err := h.store.Put(k, zone); err != nil {
+		azerr.Write(w, err)
+		return
 	}
 
 	if exists {
@@ -136,7 +201,7 @@ func (h *Handler) CreateOrUpdateZone(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(zone)
+	writeJSON(w, zone)
 }
 
 func (h *Handler) GetZone(w http.ResponseWriter, r *http.Request) {
@@ -144,12 +209,16 @@ func (h *Handler) GetZone(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "zoneName")
 
-	v, ok := h.store.Get(h.zoneKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.zoneKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/dnsZones", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) DeleteZone(w http.ResponseWriter, r *http.Request) {
@@ -157,20 +226,31 @@ func (h *Handler) DeleteZone(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "zoneName")
 
-	if !h.store.Delete(h.zoneKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.zoneKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.Network/dnsZones", name)
 		return
 	}
 	// Clean up all records in the zone
-	h.store.DeleteByPrefix("dns:record:" + sub + ":" + rg + ":" + name + ":")
+	if _, err := h.store.RemovePrefix("dns:record:" + sub + ":" + rg + ":" + name + ":"); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
 func (h *Handler) ListZones(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("dns:zone:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "dns:zone:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateRecordSet(w http.ResponseWriter, r *http.Request) {
@@ -181,14 +261,21 @@ func (h *Handler) CreateOrUpdateRecordSet(w http.ResponseWriter, r *http.Request
 	recordName := chi.URLParam(r, "recordName")
 
 	// Verify parent zone exists
-	if !h.store.Exists(h.zoneKey(sub, rg, zoneName)) {
+	_, zoneExists, err := h.store.Lookup(h.zoneKey(sub, rg, zoneName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !zoneExists {
 		azerr.NotFound(w, "Microsoft.Network/dnsZones", zoneName)
 		return
 	}
 
 	// Read raw properties to support any record type
 	var raw map[string]json.RawMessage
-	json.NewDecoder(r.Body).Decode(&raw)
+	if !decodeOptionalJSON(w, r, &raw) {
+		return
+	}
 
 	rs := RecordSet{
 		ID:         "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Network/dnsZones/" + zoneName + "/" + recordType + "/" + recordName,
@@ -198,15 +285,22 @@ func (h *Handler) CreateOrUpdateRecordSet(w http.ResponseWriter, r *http.Request
 	}
 
 	k := h.recordKey(sub, rg, zoneName, recordType, recordName)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, rs)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(k, rs); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(rs)
+	writeJSON(w, rs)
 }
 
 func (h *Handler) GetRecordSet(w http.ResponseWriter, r *http.Request) {
@@ -216,12 +310,16 @@ func (h *Handler) GetRecordSet(w http.ResponseWriter, r *http.Request) {
 	recordType := chi.URLParam(r, "recordType")
 	recordName := chi.URLParam(r, "recordName")
 
-	v, ok := h.store.Get(h.recordKey(sub, rg, zoneName, recordType, recordName))
+	v, ok, err := store.GetAs[any](h.store, h.recordKey(sub, rg, zoneName, recordType, recordName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/dnsZones/"+recordType, recordName)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) DeleteRecordSet(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +329,12 @@ func (h *Handler) DeleteRecordSet(w http.ResponseWriter, r *http.Request) {
 	recordType := chi.URLParam(r, "recordType")
 	recordName := chi.URLParam(r, "recordName")
 
-	if !h.store.Delete(h.recordKey(sub, rg, zoneName, recordType, recordName)) {
+	removed, err := h.store.Remove(h.recordKey(sub, rg, zoneName, recordType, recordName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.Network/dnsZones/"+recordType, recordName)
 		return
 	}

@@ -1,10 +1,17 @@
 package dbmysql
 
-import "github.com/kewalaka/miniblue/internal/store"
+import (
+	"log"
+
+	"github.com/kewalaka/miniblue/internal/store"
+)
 
 // CleanupRG removes the MySQL servers and databases of a resource group.
 func CleanupRG(s *store.Store, sub, rg string) {
 	p := sub + ":" + rg + ":"
-	s.DeleteByPrefix("dbmysql:server:" + p)
-	s.DeleteByPrefix("dbmysql:db:" + p)
+	for _, prefix := range []string{"dbmysql:server:" + p, "dbmysql:db:" + p} {
+		if _, err := s.RemovePrefix(prefix); err != nil {
+			log.Printf("[dbmysql] cleanup rg %s/%s (%s): %v", sub, rg, prefix, err)
+		}
+	}
 }

@@ -5,7 +5,7 @@ import (
 )
 
 func TestACRRegistry(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries"
 	av := "?api-version=2023-07-01"
@@ -28,7 +28,7 @@ func TestACRRegistry(t *testing.T) {
 
 // azurerm reads these back; omitting them shows as plan drift.
 func TestACRRegistryARMPolicyAndRoleAssignmentMode(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries"
 	av := "?api-version=2023-07-01"

@@ -1,11 +1,11 @@
 package storageaccounts
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // GetAccountMigration implements GET .../storageAccounts/{accountName}/accountMigrations/default.
@@ -15,22 +15,24 @@ func (h *Handler) GetAccountMigration(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
 
-	v, ok := h.store.Get(h.storageAccountKey(sub, rg, name))
+	acct, ok, err := store.GetAs[map[string]interface{}](h.store, h.storageAccountKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Storage/storageAccounts", name)
 		return
 	}
 
 	skuName := "Standard_LRS"
-	if acct, ok := v.(map[string]interface{}); ok {
-		if sku, ok := acct["sku"].(map[string]interface{}); ok {
-			if n, ok := sku["name"].(string); ok {
-				skuName = n
-			}
+	if sku, ok := acct["sku"].(map[string]interface{}); ok {
+		if n, ok := sku["name"].(string); ok {
+			skuName = n
 		}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":   "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Storage/storageAccounts/" + name + "/accountMigrations/default",
 		"name": "default",
 		"type": "Microsoft.Storage/storageAccounts/accountMigrations",

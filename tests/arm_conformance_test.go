@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/kewalaka/miniblue/internal/arm/armtest"
@@ -8,7 +9,10 @@ import (
 )
 
 func TestARMConformance(t *testing.T) {
-	srv := server.New()
+	srv, err := server.New(server.Config{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	samples := append([]armtest.Sample{}, policySamples...)
 
 	armtest.Coverage(t, srv.ARMRegistry(), samples)

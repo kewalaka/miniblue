@@ -5,7 +5,7 @@ import (
 )
 
 func TestMySQLServerCreate(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 
@@ -23,7 +23,7 @@ func TestMySQLServerCreate(t *testing.T) {
 }
 
 func TestMySQLServerCreateAgain(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 
@@ -37,7 +37,7 @@ func TestMySQLServerCreateAgain(t *testing.T) {
 }
 
 func TestMySQLServerGet(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 
@@ -65,7 +65,7 @@ func TestMySQLServerGet(t *testing.T) {
 }
 
 func TestMySQLServerList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers"
 
@@ -84,7 +84,7 @@ func TestMySQLServerList(t *testing.T) {
 }
 
 func TestMySQLServerDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 
@@ -96,7 +96,7 @@ func TestMySQLServerDelete(t *testing.T) {
 }
 
 func TestMySQLServerGetAfterDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 
@@ -109,7 +109,7 @@ func TestMySQLServerGetAfterDelete(t *testing.T) {
 }
 
 func TestMySQLServerInvalidName(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/my-server!"
 
@@ -119,7 +119,7 @@ func TestMySQLServerInvalidName(t *testing.T) {
 }
 
 func TestMySQLDatabaseCreate(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbURL := serverURL + "/databases/mydb"
@@ -140,7 +140,7 @@ func TestMySQLDatabaseCreate(t *testing.T) {
 }
 
 func TestMySQLDatabaseCreateAgain(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbURL := serverURL + "/databases/mydb"
@@ -157,7 +157,7 @@ func TestMySQLDatabaseCreateAgain(t *testing.T) {
 }
 
 func TestMySQLDatabaseGet(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbURL := serverURL + "/databases/mydb"
@@ -184,7 +184,7 @@ func TestMySQLDatabaseGet(t *testing.T) {
 }
 
 func TestMySQLDatabaseList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbListURL := serverURL + "/databases"
@@ -205,7 +205,7 @@ func TestMySQLDatabaseList(t *testing.T) {
 }
 
 func TestMySQLDatabaseDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbURL := serverURL + "/databases/mydb"
@@ -219,7 +219,7 @@ func TestMySQLDatabaseDelete(t *testing.T) {
 }
 
 func TestMySQLDatabaseGetAfterDelete(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbURL := serverURL + "/databases/mydb"
@@ -234,7 +234,7 @@ func TestMySQLDatabaseGetAfterDelete(t *testing.T) {
 }
 
 func TestMySQLDatabaseWithoutServer(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	dbURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver/databases/mydb"
 
@@ -244,7 +244,7 @@ func TestMySQLDatabaseWithoutServer(t *testing.T) {
 }
 
 func TestMySQLDatabaseInvalidName(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	serverURL := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DBforMySQL/flexibleServers/myserver"
 	dbURL := serverURL + "/databases/my-db!"

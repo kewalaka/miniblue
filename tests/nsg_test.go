@@ -6,7 +6,7 @@ import (
 )
 
 func TestNSGLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -127,7 +127,7 @@ func TestNSGLifecycle(t *testing.T) {
 }
 
 func TestNSGCascadeDeleteRules(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -163,7 +163,7 @@ func TestNSGCascadeDeleteRules(t *testing.T) {
 }
 
 func TestNSGRuleOnNonexistentNSG(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -179,7 +179,7 @@ func TestNSGRuleOnNonexistentNSG(t *testing.T) {
 }
 
 func TestNSGNotFound(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -194,7 +194,7 @@ func TestNSGNotFound(t *testing.T) {
 }
 
 func TestNSGEmptyList(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -210,7 +210,7 @@ func TestNSGEmptyList(t *testing.T) {
 }
 
 func TestNSGUpdateReturns200(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"
@@ -232,7 +232,7 @@ func TestNSGUpdateReturns200(t *testing.T) {
 
 // azurerm_network_security_group with inline security_rule blocks sends rules in the NSG PUT.
 func TestNSGInlineSecurityRules(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"
 	av := "?api-version=2023-09-01"

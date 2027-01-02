@@ -33,7 +33,7 @@ func DeterministicAccountKey(sub, rg, account, keyID string) string {
 
 // PersistSharedKeyContext records subscription + resource group for deriving the same keys as listKeys.
 func PersistSharedKeyContext(s *store.Store, sub, rg, account string) error {
-	return s.Set(SharedKeyContextKeyPrefix+account, sub+"\n"+rg)
+	return s.Put(SharedKeyContextKeyPrefix+account, sub+"\n"+rg)
 }
 
 // DeleteSharedKeyContext removes persisted key context when deleting a storage account.

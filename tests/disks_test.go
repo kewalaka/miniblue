@@ -3,7 +3,7 @@ package tests
 import "testing"
 
 func TestManagedDiskLifecyclePatchAccessAndLists(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-10-02"
@@ -109,7 +109,7 @@ func TestManagedDiskLifecyclePatchAccessAndLists(t *testing.T) {
 }
 
 func TestManagedDiskUploadStateAndResourceGroupCascade(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	av := "?api-version=2023-10-02"

@@ -1,14 +1,15 @@
 package vm
 
 import (
-	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -99,7 +100,11 @@ func (h *Handler) CreateOrUpdateService(w http.ResponseWriter, r *http.Request) 
 	vmName := chi.URLParam(r, "vmName")
 	svcName := chi.URLParam(r, "serviceName")
 
-	vmRec, ok := h.getVM(sub, rg, vmName)
+	vmRec, ok, err := h.getVM(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", vmName)
 		return
@@ -134,7 +139,12 @@ func (h *Handler) CreateOrUpdateService(w http.ResponseWriter, r *http.Request) 
 
 	// Reject port conflicts with sibling services BEFORE touching anything,
 	// so a bad re-deploy never disturbs what is already running.
-	for _, sibling := range h.serviceRecords(sub, rg, vmName) {
+	siblings, err := h.serviceRecords(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	for _, sibling := range siblings {
 		if n, _ := sibling["name"].(string); n == svcName {
 			continue
 		}
@@ -154,7 +164,11 @@ func (h *Handler) CreateOrUpdateService(w http.ResponseWriter, r *http.Request) 
 
 	key := svcKey(sub, rg, vmName, svcName)
 	containerName := svcContainerName(rg, vmName, svcName)
-	_, replacing := h.store.Get(key)
+	_, replacing, err := h.store.Lookup(key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if replacing {
 		dockerRemove(containerName)
 	}
@@ -171,7 +185,9 @@ func (h *Handler) CreateOrUpdateService(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		// The replaced container (if any) is already gone; remove its record
 		// too rather than keep an entry whose backing container vanished.
-		h.store.Delete(key)
+		if _, rmErr := h.store.Remove(key); rmErr != nil {
+			log.Printf("[vm] remove failed service %s: %v", key, rmErr)
+		}
 		azerr.WriteError(w, http.StatusConflict, "ContainerStartFailed", err.Error())
 		return
 	}
@@ -206,17 +222,22 @@ func (h *Handler) CreateOrUpdateService(w http.ResponseWriter, r *http.Request) 
 		"properties":     props,
 		"_containerName": containerName,
 	}
-	h.store.Set(key, rec)
+	if err := h.store.Put(key, rec); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	appendProvisionEvent(vmRec, "service %s deployed (image %s)", svcName, si.image)
-	h.store.Set(vmKey(sub, rg, vmName), vmRec)
-
-	if replacing {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(vmKey(sub, rg, vmName), vmRec); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(publicView(rec))
+
+	status := http.StatusCreated
+	if replacing {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, publicView(rec))
 }
 
 func (h *Handler) GetService(w http.ResponseWriter, r *http.Request) {
@@ -225,15 +246,21 @@ func (h *Handler) GetService(w http.ResponseWriter, r *http.Request) {
 	vmName := chi.URLParam(r, "vmName")
 	svcName := chi.URLParam(r, "serviceName")
 
-	v, ok := h.store.Get(svcKey(sub, rg, vmName, svcName))
+	rec, ok, err := store.GetAs[map[string]interface{}](h.store, svcKey(sub, rg, vmName, svcName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines/services", svcName)
 		return
 	}
-	rec, _ := v.(map[string]interface{})
 	h.refreshService(rec)
-	h.store.Set(svcKey(sub, rg, vmName, svcName), rec)
-	json.NewEncoder(w).Encode(publicView(rec))
+	if err := h.store.Put(svcKey(sub, rg, vmName, svcName), rec); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, publicView(rec))
 }
 
 func (h *Handler) ListServices(w http.ResponseWriter, r *http.Request) {
@@ -241,16 +268,26 @@ func (h *Handler) ListServices(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	vmName := chi.URLParam(r, "vmName")
 
-	if _, ok := h.getVM(sub, rg, vmName); !ok {
+	_, ok, err := h.getVM(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines", vmName)
 		return
 	}
-	value := []interface{}{}
-	for _, rec := range h.serviceRecords(sub, rg, vmName) {
+	records, err := h.serviceRecords(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	value := make([]interface{}, 0, len(records))
+	for _, rec := range records {
 		h.refreshService(rec)
 		value = append(value, publicView(rec))
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": value})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": value})
 }
 
 func (h *Handler) DeleteService(w http.ResponseWriter, r *http.Request) {
@@ -260,22 +297,36 @@ func (h *Handler) DeleteService(w http.ResponseWriter, r *http.Request) {
 	svcName := chi.URLParam(r, "serviceName")
 
 	key := svcKey(sub, rg, vmName, svcName)
-	v, ok := h.store.Get(key)
+	rec, ok, err := store.GetAs[map[string]interface{}](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Compute/virtualMachines/services", svcName)
 		return
 	}
 	if h.dockerAvail {
-		rec, _ := v.(map[string]interface{})
 		if cn, _ := rec["_containerName"].(string); cn != "" {
 			dockerRemove(cn)
 		}
 	}
-	h.store.Delete(key)
+	if _, err := h.store.Remove(key); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	if vmRec, ok := h.getVM(sub, rg, vmName); ok {
+	vmRec, vmOK, err := h.getVM(sub, rg, vmName)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if vmOK {
 		appendProvisionEvent(vmRec, "service %s removed", svcName)
-		h.store.Set(vmKey(sub, rg, vmName), vmRec)
+		if err := h.store.Put(vmKey(sub, rg, vmName), vmRec); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -2,6 +2,7 @@ package authorization
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -174,6 +175,12 @@ func (h *Handler) roleAssignmentPrefix(scope string) string {
 	return "authorization:roleAssignment:" + scope + ":"
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[authorization] failed to write JSON response: %v", err)
+	}
+}
+
 func (h *Handler) createOrUpdateRoleAssignment(w http.ResponseWriter, r *http.Request, scope, name string) {
 	var input map[string]interface{}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -186,15 +193,22 @@ func (h *Handler) createOrUpdateRoleAssignment(w http.ResponseWriter, r *http.Re
 		return
 	}
 	k := h.roleAssignmentKey(scope, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	assignment := buildRoleAssignment(scope, name, props)
-	h.store.Set(k, assignment)
+	if err := h.store.Put(k, assignment); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(assignment)
+	writeJSON(w, assignment)
 }
 
 func buildRoleAssignment(scope, name string, props map[string]interface{}) map[string]interface{} {
@@ -220,28 +234,53 @@ func buildRoleAssignment(scope, name string, props map[string]interface{}) map[s
 }
 
 func (h *Handler) getRoleAssignment(w http.ResponseWriter, scope, name string) {
-	v, ok := h.store.Get(h.roleAssignmentKey(scope, name))
+	v, ok, err := store.GetAs[any](h.store, h.roleAssignmentKey(scope, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Authorization/roleAssignments", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) listRoleAssignments(w http.ResponseWriter, scope string) {
-	items := h.store.ListByPrefix(h.roleAssignmentPrefix(scope))
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	kvs, err := h.store.Scan(h.roleAssignmentPrefix(scope))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) deleteRoleAssignment(w http.ResponseWriter, scope, name string) {
-	v, ok := h.store.Get(h.roleAssignmentKey(scope, name))
+	key := h.roleAssignmentKey(scope, name)
+	v, ok, err := store.GetAs[any](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Authorization/roleAssignments", name)
 		return
 	}
-	h.store.Delete(h.roleAssignmentKey(scope, name))
+	if _, err := h.store.Remove(key); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) roleDefinitionKey(scope, name string) string {
@@ -267,20 +306,27 @@ func (h *Handler) createOrUpdateRoleDefinition(w http.ResponseWriter, r *http.Re
 		props = map[string]interface{}{}
 	}
 	k := h.roleDefinitionKey(scope, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	definition := map[string]interface{}{
 		"id":         scope + "/providers/Microsoft.Authorization/roleDefinitions/" + name,
 		"name":       name,
 		"type":       "Microsoft.Authorization/roleDefinitions",
 		"properties": customRoleDefinitionProperties(scope, props),
 	}
-	h.store.Set(k, definition)
+	if err := h.store.Put(k, definition); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if exists {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
-	json.NewEncoder(w).Encode(definition)
+	writeJSON(w, definition)
 }
 
 func customRoleDefinitionProperties(scope string, input map[string]interface{}) map[string]interface{} {
@@ -301,15 +347,19 @@ func customRoleDefinitionProperties(scope string, input map[string]interface{}) 
 
 func (h *Handler) getRoleDefinition(w http.ResponseWriter, scope, name string) {
 	if role := roleByID(name); role != nil {
-		json.NewEncoder(w).Encode(buildBuiltinRoleDefinition(scope, *role))
+		writeJSON(w, buildBuiltinRoleDefinition(scope, *role))
 		return
 	}
-	v, ok := h.store.Get(h.roleDefinitionKey(scope, name))
+	v, ok, err := store.GetAs[any](h.store, h.roleDefinitionKey(scope, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Authorization/roleDefinitions", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, v)
 }
 
 func (h *Handler) listRoleDefinitions(w http.ResponseWriter, r *http.Request, scope string) {
@@ -320,7 +370,17 @@ func (h *Handler) listRoleDefinitions(w http.ResponseWriter, r *http.Request, sc
 			items = append(items, buildBuiltinRoleDefinition(scope, role))
 		}
 	}
-	for _, item := range h.store.ListByPrefix(h.roleDefinitionPrefix(scope)) {
+	kvs, err := h.store.Scan(h.roleDefinitionPrefix(scope))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	for _, kv := range kvs {
+		var item map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 		if filterName == "" || strings.EqualFold(roleNameFromDefinition(item), filterName) {
 			items = append(items, item)
 		}
@@ -328,7 +388,7 @@ func (h *Handler) listRoleDefinitions(w http.ResponseWriter, r *http.Request, sc
 	sort.SliceStable(items, func(i, j int) bool {
 		return roleNameFromDefinition(items[i]) < roleNameFromDefinition(items[j])
 	})
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) deleteRoleDefinition(w http.ResponseWriter, scope, name string) {
@@ -336,7 +396,12 @@ func (h *Handler) deleteRoleDefinition(w http.ResponseWriter, scope, name string
 		azerr.BadRequest(w, "built-in role definitions cannot be deleted")
 		return
 	}
-	if !h.store.Delete(h.roleDefinitionKey(scope, name)) {
+	removed, err := h.store.Remove(h.roleDefinitionKey(scope, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.Authorization/roleDefinitions", name)
 		return
 	}

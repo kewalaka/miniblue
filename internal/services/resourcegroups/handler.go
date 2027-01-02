@@ -2,7 +2,10 @@ package resourcegroups
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -77,7 +80,11 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	k := h.key(sub, name)
-	_, exists := h.store.Get(k)
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	rg := ResourceGroup{
 		ID:       "/subscriptions/" + sub + "/resourceGroups/" + name,
@@ -88,15 +95,17 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	rg.Properties.ProvisioningState = "Succeeded"
 
-	h.store.Set(k, rg)
+	if err := h.store.Put(k, rg); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
+	status := http.StatusCreated
 	if exists {
 		// Azure returns 200 for update of existing resource group
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+		status = http.StatusOK
 	}
-	json.NewEncoder(w).Encode(rg)
+	writeJSON(w, status, rg)
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
@@ -117,36 +126,56 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	var patch struct {
 		Tags map[string]string `json:"tags,omitempty"`
 	}
-	json.NewDecoder(r.Body).Decode(&patch)
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 	if patch.Tags != nil {
 		rg.Tags = patch.Tags
 	}
 
-	h.store.Set(k, rg)
-	json.NewEncoder(w).Encode(rg)
+	if err := h.store.Put(k, rg); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rg)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	name := chi.URLParam(r, "resourceGroupName")
 
-	v, ok := h.store.Get(h.key(sub, name))
+	rg, ok, err := store.GetAs[ResourceGroup](h.store, h.key(sub, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Resources/resourceGroups", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, rg)
 }
 
 func (h *Handler) CheckExistence(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	name := chi.URLParam(r, "resourceGroupName")
 
-	if h.store.Exists(h.key(sub, name)) {
+	exists, err := h.exists(sub, name)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if exists {
 		w.WriteHeader(http.StatusNoContent)
 	} else {
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+func (h *Handler) exists(sub, name string) (bool, error) {
+	_, ok, err := h.store.Lookup(h.key(sub, name))
+	return ok, err
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +183,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "resourceGroupName")
 
 	k := h.key(sub, name)
-	if !h.store.Delete(k) {
+	deleted, err := h.store.Remove(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Resources/resourceGroups", name)
 		return
 	}
@@ -188,18 +222,46 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("rg:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	kvs, err := h.store.Scan("rg:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	items := make([]ResourceGroup, 0, len(kvs))
+	for _, kv := range kvs {
+		var rg ResourceGroup
+		if err := json.Unmarshal(kv.Value, &rg); err != nil {
+			azerr.Write(w, err)
+			return
+		}
+		items = append(items, rg)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 // ListResources returns resources within a resource group.
 // The azurerm TF provider calls this before deleting a group.
 func (h *Handler) ListResources(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": []interface{}{}})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": []interface{}{}})
 }
 
 // OperationResult returns 200 (completed) for async operation polling.
 // Since miniblue operations are synchronous, all ops are already done.
 func (h *Handler) OperationResult(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("resourcegroups: write response: %v", err)
+	}
 }

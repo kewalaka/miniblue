@@ -3,7 +3,7 @@ package tests
 import "testing"
 
 func TestRedisPutPersistsLocationTagsAndSku(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	url := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Cache/redis/cache1?api-version=2024-03-01"
@@ -45,7 +45,7 @@ func TestRedisPutPersistsLocationTagsAndSku(t *testing.T) {
 }
 
 func TestRedisPutWithoutBodyUsesDefaults(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	resp := doRequest(t, "PUT", ts.URL+"/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Cache/redis/cache1", "")

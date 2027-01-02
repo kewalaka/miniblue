@@ -2,6 +2,9 @@ package storageaccounts
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -25,6 +28,48 @@ type Handler struct {
 
 func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("storageaccounts: write response: %v", err)
+	}
+}
+
+func decodeOptionalBody(w http.ResponseWriter, r *http.Request) (map[string]interface{}, bool) {
+	var input map[string]interface{}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+			azerr.BadRequest(w, "Invalid JSON: "+err.Error())
+			return nil, false
+		}
+	}
+	return input, true
+}
+
+func (h *Handler) scanItems(prefix string) ([]any, error) {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(entries))
+	for _, kv := range entries {
+		var item any
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -79,11 +124,13 @@ func (h *Handler) CreateOrUpdateStorageAccount(w http.ResponseWriter, r *http.Re
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	acct := h.buildStorageAccountResponse(sub, rg, name, input)
-	if err := h.store.Set(h.storageAccountKey(sub, rg, name), acct); err != nil {
+	if err := h.store.Put(h.storageAccountKey(sub, rg, name), acct); err != nil {
 		azerr.WriteError(w, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
@@ -94,8 +141,7 @@ func (h *Handler) CreateOrUpdateStorageAccount(w http.ResponseWriter, r *http.Re
 
 	// Azure ARM and the azurerm Terraform provider expect 200 OK for PUT create/update,
 	// not 201 Created (the Go SDK rejects 201 for this operation).
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(acct)
+	writeJSON(w, http.StatusOK, acct)
 }
 
 func (h *Handler) GetStorageAccount(w http.ResponseWriter, r *http.Request) {
@@ -103,12 +149,16 @@ func (h *Handler) GetStorageAccount(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
 
-	v, ok := h.store.Get(h.storageAccountKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.storageAccountKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Storage/storageAccounts", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteStorageAccount(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +171,12 @@ func (h *Handler) DeleteStorageAccount(w http.ResponseWriter, r *http.Request) {
 	// or 204 No Content when it did not. Returning a bare 202 Accepted (with no
 	// body and no Azure-AsyncOperation/Location poll URL) makes the azurerm
 	// provider / Go SDK fail with "unexpected status 202 received with no body".
-	if !h.store.Delete(h.storageAccountKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.storageAccountKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -131,7 +186,10 @@ func (h *Handler) DeleteStorageAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	// Drop the account's ARM sub-resources so a recreated account starts clean.
 	for _, kind := range []string{"armcontainer", "managementpolicy", "svcprops"} {
-		h.store.DeleteByPrefix("blob:" + kind + ":" + sub + ":" + rg + ":" + name + ":")
+		if _, err := h.store.RemovePrefix("blob:" + kind + ":" + sub + ":" + rg + ":" + name + ":"); err != nil {
+			azerr.Write(w, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -143,7 +201,12 @@ func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
 
-	if _, ok := h.store.Get(h.storageAccountKey(sub, rg, name)); !ok {
+	_, ok, err := h.store.Lookup(h.storageAccountKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !ok {
 		azerr.NotFound(w, "Microsoft.Storage/storageAccounts", name)
 		return
 	}
@@ -152,22 +215,29 @@ func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 		{"keyName": "key1", "value": storageauth.DeterministicAccountKey(sub, rg, name, "1"), "permissions": "Full"},
 		{"keyName": "key2", "value": storageauth.DeterministicAccountKey(sub, rg, name, "2"), "permissions": "Full"},
 	}
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{"keys": keys})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"keys": keys})
 }
 
 func (h *Handler) ListStorageAccounts(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("blob:account:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("blob:account:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListStorageAccountsInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	// Keys are blob:account:{sub}:{rg}:{name}
-	items := h.store.ListByPrefix("blob:account:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("blob:account:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 // Private helper functions
@@ -186,6 +256,70 @@ func writeServiceNotFound(w http.ResponseWriter, resourceType, name string) {
 	azerr.NotFound(w, resourceType, name)
 }
 
+func (h *Handler) getServiceProperties(w http.ResponseWriter, r *http.Request, serviceType string) {
+	sub := chi.URLParam(r, "subscriptionId")
+	rg := chi.URLParam(r, "resourceGroupName")
+	account := chi.URLParam(r, "accountName")
+
+	_, acctExists, err := h.store.Lookup(h.storageAccountKey(sub, rg, account))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !acctExists {
+		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/"+serviceType, account)
+		return
+	}
+
+	v, ok, err := store.GetAs[any](h.store, h.servicePropsKey(sub, rg, account, serviceType))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if ok {
+		writeJSON(w, http.StatusOK, v)
+		return
+	}
+	resp, err := h.buildServicePropertiesResponse(sub, rg, account, serviceType, nil)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) setServiceProperties(w http.ResponseWriter, r *http.Request, serviceType string) {
+	sub := chi.URLParam(r, "subscriptionId")
+	rg := chi.URLParam(r, "resourceGroupName")
+	account := chi.URLParam(r, "accountName")
+
+	_, acctExists, err := h.store.Lookup(h.storageAccountKey(sub, rg, account))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !acctExists {
+		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/"+serviceType, account)
+		return
+	}
+
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
+
+	resp, err := h.buildServicePropertiesResponse(sub, rg, account, serviceType, input)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if err := h.store.Put(h.servicePropsKey(sub, rg, account, serviceType), resp); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // patchServiceProperties implements PATCH on {blob,file,queue,table}Services/default.
 // Unlike PUT, which rebuilds the record from defaults, a property omitted from
 // the body keeps its stored value (or its default when nothing was stored yet).
@@ -194,17 +328,32 @@ func (h *Handler) patchServiceProperties(w http.ResponseWriter, r *http.Request,
 	rg := chi.URLParam(r, "resourceGroupName")
 	account := chi.URLParam(r, "accountName")
 
-	if _, ok := h.store.Get(h.storageAccountKey(sub, rg, account)); !ok {
+	_, acctExists, err := h.store.Lookup(h.storageAccountKey(sub, rg, account))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !acctExists {
 		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/"+serviceType, account)
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
-	resp := h.buildServicePropertiesResponse(sub, rg, account, serviceType, input)
-	if stored, ok := h.store.Get(h.servicePropsKey(sub, rg, account, serviceType)); ok {
-		storedRecord, _ := stored.(map[string]interface{})
+	resp, err := h.buildServicePropertiesResponse(sub, rg, account, serviceType, input)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	storedRecord, storedOK, err := store.GetAs[map[string]interface{}](h.store, h.servicePropsKey(sub, rg, account, serviceType))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if storedOK {
 		storedProps, _ := storedRecord["properties"].(map[string]interface{})
 		patch, _ := input["properties"].(map[string]interface{})
 		props := resp["properties"].(map[string]interface{})
@@ -214,10 +363,12 @@ func (h *Handler) patchServiceProperties(w http.ResponseWriter, r *http.Request,
 			}
 		}
 	}
-	h.store.Set(h.servicePropsKey(sub, rg, account, serviceType), resp)
+	if err := h.store.Put(h.servicePropsKey(sub, rg, account, serviceType), resp); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // deriveSkuTier returns the tier ("Standard" or "Premium") implied by an Azure
@@ -267,7 +418,7 @@ func defaultNetworkAcls() map[string]interface{} {
 // for the {blob,file,queue,table}Services/default sub-resource. When the
 // caller-supplied PUT/PATCH body contains a recognised property field, the
 // caller's value is echoed (so GET reflects exactly what was written).
-func (h *Handler) buildServicePropertiesResponse(sub, rg, account, serviceType string, input map[string]interface{}) map[string]interface{} {
+func (h *Handler) buildServicePropertiesResponse(sub, rg, account, serviceType string, input map[string]interface{}) (map[string]interface{}, error) {
 	id := "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Storage/storageAccounts/" + account + "/" + serviceType + "/default"
 
 	var props map[string]interface{}
@@ -335,17 +486,19 @@ func (h *Handler) buildServicePropertiesResponse(sub, rg, account, serviceType s
 			"name": "Standard_LRS",
 			"tier": "Standard",
 		}
-		if acct, ok := h.store.Get(h.storageAccountKey(sub, rg, account)); ok {
-			if a, ok := acct.(map[string]interface{}); ok {
-				if s, ok := a["sku"].(map[string]interface{}); ok {
-					sku = s
-				}
+		acct, ok, err := store.GetAs[map[string]interface{}](h.store, h.storageAccountKey(sub, rg, account))
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if s, ok := acct["sku"].(map[string]interface{}); ok {
+				sku = s
 			}
 		}
 		resp["sku"] = sku
 	}
 
-	return resp
+	return resp, nil
 }
 
 func (h *Handler) buildStorageAccountResponse(sub, rg, name string, input map[string]interface{}) map[string]interface{} {

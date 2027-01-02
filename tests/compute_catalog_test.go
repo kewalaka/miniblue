@@ -7,7 +7,7 @@ import (
 )
 
 func TestComputeStaticCatalogEndpoints(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 
 	base := ts.URL + "/subscriptions/sub1/providers/Microsoft.Compute"

@@ -5,7 +5,7 @@ import (
 )
 
 func TestAppConfigCRUD(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/appconfig/mystore/kv"
 

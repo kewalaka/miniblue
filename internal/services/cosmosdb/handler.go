@@ -2,10 +2,13 @@ package cosmosdb
 
 import (
 	"encoding/json"
-	"github.com/kewalaka/miniblue/internal/azerr"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/kewalaka/miniblue/internal/azerr"
 	"github.com/kewalaka/miniblue/internal/store"
 )
 
@@ -72,6 +75,51 @@ func (h *Handler) Register(r chi.Router) {
 	})
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[cosmosdb] failed to write JSON response: %v", err)
+	}
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid request body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (h *Handler) scanValues(w http.ResponseWriter, prefix string) ([]interface{}, bool) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		azerr.Write(w, err)
+		return nil, false
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			azerr.Write(w, err)
+			return nil, false
+		}
+		items = append(items, item)
+	}
+	return items, true
+}
+
+func (h *Handler) getAndWrite(w http.ResponseWriter, key, resourceType, name string) {
+	v, ok, err := store.GetAs[any](h.store, key)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !ok {
+		azerr.NotFound(w, resourceType, name)
+		return
+	}
+	writeJSON(w, v)
+}
+
 func (h *Handler) key(account, db, coll, id string) string {
 	return "cosmos:" + account + ":" + db + ":" + coll + ":" + id
 }
@@ -82,7 +130,9 @@ func (h *Handler) CreateDocument(w http.ResponseWriter, r *http.Request) {
 	coll := chi.URLParam(r, "collName")
 
 	var doc map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&doc)
+	if !decodeOptionalJSON(w, r, &doc) {
+		return
+	}
 
 	id, _ := doc["id"].(string)
 	if id == "" {
@@ -91,14 +141,22 @@ func (h *Handler) CreateDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	k := h.key(account, db, coll, id)
-	if h.store.Exists(k) {
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if exists {
 		azerr.Conflict(w, "Microsoft.DocumentDB/documents", id)
 		return
 	}
 
-	h.store.Set(k, doc)
+	if err := h.store.Put(k, doc); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(doc)
+	writeJSON(w, doc)
 }
 
 func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
@@ -107,12 +165,7 @@ func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
 	coll := chi.URLParam(r, "collName")
 	docId := chi.URLParam(r, "docId")
 
-	v, ok := h.store.Get(h.key(account, db, coll, docId))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.DocumentDB/documents", docId)
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	h.getAndWrite(w, h.key(account, db, coll, docId), "Microsoft.DocumentDB/documents", docId)
 }
 
 func (h *Handler) ReplaceDocument(w http.ResponseWriter, r *http.Request) {
@@ -121,12 +174,20 @@ func (h *Handler) ReplaceDocument(w http.ResponseWriter, r *http.Request) {
 	coll := chi.URLParam(r, "collName")
 	docId := chi.URLParam(r, "docId")
 
-	var doc map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&doc)
+	doc := map[string]interface{}{}
+	if !decodeOptionalJSON(w, r, &doc) {
+		return
+	}
+	if doc == nil {
+		doc = map[string]interface{}{}
+	}
 	doc["id"] = docId
 
-	h.store.Set(h.key(account, db, coll, docId), doc)
-	json.NewEncoder(w).Encode(doc)
+	if err := h.store.Put(h.key(account, db, coll, docId), doc); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, doc)
 }
 
 func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +196,10 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	coll := chi.URLParam(r, "collName")
 	docId := chi.URLParam(r, "docId")
 
-	h.store.Delete(h.key(account, db, coll, docId))
+	if _, err := h.store.Remove(h.key(account, db, coll, docId)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -143,8 +207,11 @@ func (h *Handler) QueryDocuments(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	db := chi.URLParam(r, "dbName")
 	coll := chi.URLParam(r, "collName")
-	items := h.store.ListByPrefix("cosmos:" + account + ":" + db + ":" + coll + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"Documents": items, "_count": len(items)})
+	items, ok := h.scanValues(w, "cosmos:"+account+":"+db+":"+coll+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"Documents": items, "_count": len(items)})
 }
 
 // --- ARM account handlers ---
@@ -283,13 +350,21 @@ func (h *Handler) CreateOrUpdateAccount(w http.ResponseWriter, r *http.Request) 
 	k := h.accountKey(sub, rg, name)
 
 	input := map[string]interface{}{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
+	if input == nil {
+		input = map[string]interface{}{}
+	}
 
 	acct := h.buildAccountResponse(sub, rg, name, input)
-	h.store.Set(k, acct)
+	if err := h.store.Put(k, acct); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(acct)
+	writeJSON(w, acct)
 }
 
 func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
@@ -297,12 +372,7 @@ func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
 
-	v, ok := h.store.Get(h.accountKey(sub, rg, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts", name)
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	h.getAndWrite(w, h.accountKey(sub, rg, name), "Microsoft.DocumentDB/databaseAccounts", name)
 }
 
 func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +380,12 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
 
-	if !h.store.Delete(h.accountKey(sub, rg, name)) {
+	removed, err := h.store.Remove(h.accountKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts", name)
 		return
 	}
@@ -320,15 +395,23 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListAccounts(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("cosmos:account:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "cosmos:account:"+sub+":"+rg+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) accountOperationAccountName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "accountName")
-	if !h.store.Exists(h.accountKey(sub, rg, name)) {
+	_, exists, err := h.store.Lookup(h.accountKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return "", false
+	}
+	if !exists {
 		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts", name)
 		return "", false
 	}
@@ -348,14 +431,14 @@ func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.accountOperationAccountName(w, r); !ok {
 		return
 	}
-	json.NewEncoder(w).Encode(accountKeysResponse())
+	writeJSON(w, accountKeysResponse())
 }
 
 func (h *Handler) ListReadOnlyKeys(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.accountOperationAccountName(w, r); !ok {
 		return
 	}
-	json.NewEncoder(w).Encode(accountKeysResponse())
+	writeJSON(w, accountKeysResponse())
 }
 
 func (h *Handler) ListConnectionStrings(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +446,7 @@ func (h *Handler) ListConnectionStrings(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"connectionStrings": []map[string]interface{}{
 			{
 				"connectionString": "AccountEndpoint=https://" + name + ".documents.azure.com:443/;AccountKey=miniblue-primary-master-key;",
@@ -377,7 +460,7 @@ func (h *Handler) RegenerateKey(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.accountOperationAccountName(w, r); !ok {
 		return
 	}
-	json.NewEncoder(w).Encode(accountKeysResponse())
+	writeJSON(w, accountKeysResponse())
 }
 
 // --- ARM SQL Database handlers ---
@@ -402,10 +485,13 @@ func (h *Handler) CreateOrUpdateSQLDatabase(w http.ResponseWriter, r *http.Reque
 			"resource": map[string]interface{}{"id": dbName},
 		},
 	}
-	h.store.Set(k, db)
+	if err := h.store.Put(k, db); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(db)
+	writeJSON(w, db)
 }
 
 func (h *Handler) GetSQLDatabase(w http.ResponseWriter, r *http.Request) {
@@ -414,12 +500,7 @@ func (h *Handler) GetSQLDatabase(w http.ResponseWriter, r *http.Request) {
 	acct := chi.URLParam(r, "accountName")
 	dbName := chi.URLParam(r, "dbName")
 
-	v, ok := h.store.Get(h.sqlDbKey(sub, rg, acct, dbName))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/sqlDatabases", dbName)
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	h.getAndWrite(w, h.sqlDbKey(sub, rg, acct, dbName), "Microsoft.DocumentDB/databaseAccounts/sqlDatabases", dbName)
 }
 
 func (h *Handler) DeleteSQLDatabase(w http.ResponseWriter, r *http.Request) {
@@ -428,7 +509,12 @@ func (h *Handler) DeleteSQLDatabase(w http.ResponseWriter, r *http.Request) {
 	acct := chi.URLParam(r, "accountName")
 	dbName := chi.URLParam(r, "dbName")
 
-	if !h.store.Delete(h.sqlDbKey(sub, rg, acct, dbName)) {
+	removed, err := h.store.Remove(h.sqlDbKey(sub, rg, acct, dbName))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/sqlDatabases", dbName)
 		return
 	}
@@ -439,8 +525,11 @@ func (h *Handler) ListSQLDatabases(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	acct := chi.URLParam(r, "accountName")
-	items := h.store.ListByPrefix("cosmos:sqldb:" + sub + ":" + rg + ":" + acct + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "cosmos:sqldb:"+sub+":"+rg+":"+acct+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 // --- ARM Container handlers ---
@@ -472,10 +561,13 @@ func (h *Handler) CreateOrUpdateContainer(w http.ResponseWriter, r *http.Request
 			},
 		},
 	}
-	h.store.Set(k, c)
+	if err := h.store.Put(k, c); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(c)
+	writeJSON(w, c)
 }
 
 func (h *Handler) GetContainer(w http.ResponseWriter, r *http.Request) {
@@ -485,12 +577,7 @@ func (h *Handler) GetContainer(w http.ResponseWriter, r *http.Request) {
 	dbName := chi.URLParam(r, "dbName")
 	name := chi.URLParam(r, "containerName")
 
-	v, ok := h.store.Get(h.containerKey(sub, rg, acct, dbName, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers", name)
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	h.getAndWrite(w, h.containerKey(sub, rg, acct, dbName, name), "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers", name)
 }
 
 func (h *Handler) DeleteContainer(w http.ResponseWriter, r *http.Request) {
@@ -500,7 +587,12 @@ func (h *Handler) DeleteContainer(w http.ResponseWriter, r *http.Request) {
 	dbName := chi.URLParam(r, "dbName")
 	name := chi.URLParam(r, "containerName")
 
-	if !h.store.Delete(h.containerKey(sub, rg, acct, dbName, name)) {
+	removed, err := h.store.Remove(h.containerKey(sub, rg, acct, dbName, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers", name)
 		return
 	}
@@ -512,8 +604,11 @@ func (h *Handler) ListContainers(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	acct := chi.URLParam(r, "accountName")
 	dbName := chi.URLParam(r, "dbName")
-	items := h.store.ListByPrefix("cosmos:container:" + sub + ":" + rg + ":" + acct + ":" + dbName + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "cosmos:container:"+sub+":"+rg+":"+acct+":"+dbName+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 // --- ARM Table handlers ---
@@ -535,14 +630,22 @@ func (h *Handler) CreateOrUpdateTable(w http.ResponseWriter, r *http.Request) {
 	k := h.tableKey(sub, rg, acct, name)
 
 	table := map[string]interface{}{}
-	json.NewDecoder(r.Body).Decode(&table)
+	if !decodeOptionalJSON(w, r, &table) {
+		return
+	}
+	if table == nil {
+		table = map[string]interface{}{}
+	}
 	table["id"] = "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.DocumentDB/databaseAccounts/" + acct + "/tables/" + name
 	table["name"] = name
 	table["type"] = "Microsoft.DocumentDB/databaseAccounts/tables"
-	h.store.Set(k, table)
+	if err := h.store.Put(k, table); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(table)
+	writeJSON(w, table)
 }
 
 func (h *Handler) GetTable(w http.ResponseWriter, r *http.Request) {
@@ -551,12 +654,7 @@ func (h *Handler) GetTable(w http.ResponseWriter, r *http.Request) {
 	acct := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "tableName")
 
-	v, ok := h.store.Get(h.tableKey(sub, rg, acct, name))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/tables", name)
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	h.getAndWrite(w, h.tableKey(sub, rg, acct, name), "Microsoft.DocumentDB/databaseAccounts/tables", name)
 }
 
 func (h *Handler) DeleteTable(w http.ResponseWriter, r *http.Request) {
@@ -565,11 +663,19 @@ func (h *Handler) DeleteTable(w http.ResponseWriter, r *http.Request) {
 	acct := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "tableName")
 
-	if !h.store.Delete(h.tableKey(sub, rg, acct, name)) {
+	removed, err := h.store.Remove(h.tableKey(sub, rg, acct, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !removed {
 		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/tables", name)
 		return
 	}
-	h.store.Delete(h.tableThroughputKey(sub, rg, acct, name))
+	if _, err := h.store.Remove(h.tableThroughputKey(sub, rg, acct, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -577,8 +683,11 @@ func (h *Handler) ListTables(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	acct := chi.URLParam(r, "accountName")
-	items := h.store.ListByPrefix("cosmos:table:" + sub + ":" + rg + ":" + acct + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, ok := h.scanValues(w, "cosmos:table:"+sub+":"+rg+":"+acct+":")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateTableThroughput(w http.ResponseWriter, r *http.Request) {
@@ -590,14 +699,22 @@ func (h *Handler) CreateOrUpdateTableThroughput(w http.ResponseWriter, r *http.R
 	k := h.tableThroughputKey(sub, rg, acct, tableName)
 
 	throughput := map[string]interface{}{}
-	json.NewDecoder(r.Body).Decode(&throughput)
+	if !decodeOptionalJSON(w, r, &throughput) {
+		return
+	}
+	if throughput == nil {
+		throughput = map[string]interface{}{}
+	}
 	throughput["id"] = "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.DocumentDB/databaseAccounts/" + acct + "/tables/" + tableName + "/throughputSettings/default"
 	throughput["name"] = "default"
 	throughput["type"] = "Microsoft.DocumentDB/databaseAccounts/tables/throughputSettings"
-	h.store.Set(k, throughput)
+	if err := h.store.Put(k, throughput); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(throughput)
+	writeJSON(w, throughput)
 }
 
 func (h *Handler) GetTableThroughput(w http.ResponseWriter, r *http.Request) {
@@ -606,10 +723,5 @@ func (h *Handler) GetTableThroughput(w http.ResponseWriter, r *http.Request) {
 	acct := chi.URLParam(r, "accountName")
 	tableName := chi.URLParam(r, "tableName")
 
-	v, ok := h.store.Get(h.tableThroughputKey(sub, rg, acct, tableName))
-	if !ok {
-		azerr.NotFound(w, "Microsoft.DocumentDB/databaseAccounts/tables/throughputSettings", "default")
-		return
-	}
-	json.NewEncoder(w).Encode(v)
+	h.getAndWrite(w, h.tableThroughputKey(sub, rg, acct, tableName), "Microsoft.DocumentDB/databaseAccounts/tables/throughputSettings", "default")
 }

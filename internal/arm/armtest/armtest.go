@@ -71,11 +71,11 @@ type testRunner interface {
 
 type realT struct{ t *testing.T }
 
-func (r realT) Helper()                         { r.t.Helper() }
-func (r realT) Errorf(f string, args ...any)    { r.t.Helper(); r.t.Errorf(f, args...) }
-func (r realT) Fatalf(f string, args ...any)    { r.t.Helper(); r.t.Fatalf(f, args...) }
-func (r realT) Skip(args ...any)                { r.t.Helper(); r.t.Skip(args...) }
-func (r realT) Parallel()                       { r.t.Parallel() }
+func (r realT) Helper()                      { r.t.Helper() }
+func (r realT) Errorf(f string, args ...any) { r.t.Helper(); r.t.Errorf(f, args...) }
+func (r realT) Fatalf(f string, args ...any) { r.t.Helper(); r.t.Fatalf(f, args...) }
+func (r realT) Skip(args ...any)             { r.t.Helper(); r.t.Skip(args...) }
+func (r realT) Parallel()                    { r.t.Parallel() }
 func (r realT) runSub(n string, fn func(testRunner)) {
 	r.t.Helper()
 	r.t.Run(n, func(sub *testing.T) { fn(realT{sub}) })

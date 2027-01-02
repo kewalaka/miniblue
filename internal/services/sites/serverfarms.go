@@ -2,10 +2,13 @@ package sites
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 type ServerFarm struct {
@@ -116,19 +119,19 @@ func (h *Handler) CreateOrUpdateServerFarm(w http.ResponseWriter, r *http.Reques
 	name := chi.URLParam(r, "name")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	sf := h.buildServerFarmResponse(sub, rg, name, input)
 	k := h.serverFarmKey(sub, rg, name)
-	_, exists := h.store.Get(k)
-	h.store.Set(k, sf)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusOK)
+	if err := h.store.Put(k, sf); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(sf)
+
+	writeJSON(w, http.StatusOK, sf)
 }
 
 func (h *Handler) GetServerFarm(w http.ResponseWriter, r *http.Request) {
@@ -136,12 +139,16 @@ func (h *Handler) GetServerFarm(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	v, ok := h.store.Get(h.serverFarmKey(sub, rg, name))
+	v, ok, err := store.GetAs[any](h.store, h.serverFarmKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Web/serverFarms", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteServerFarm(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +156,12 @@ func (h *Handler) DeleteServerFarm(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "name")
 
-	if !h.store.Delete(h.serverFarmKey(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.serverFarmKey(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Web/serverFarms", name)
 		return
 	}
@@ -159,6 +171,10 @@ func (h *Handler) DeleteServerFarm(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListServerFarms(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("serverfarm:" + sub + ":" + rg)
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("serverfarm:" + sub + ":" + rg)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }

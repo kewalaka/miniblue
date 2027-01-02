@@ -1,8 +1,14 @@
 package aci
 
-import "github.com/kewalaka/miniblue/internal/store"
+import (
+	"log"
+
+	"github.com/kewalaka/miniblue/internal/store"
+)
 
 // CleanupRG removes the container groups of a resource group.
 func CleanupRG(s *store.Store, sub, rg string) {
-	s.DeleteByPrefix("aci:containergroup:" + sub + ":" + rg + ":")
+	if _, err := s.RemovePrefix("aci:containergroup:" + sub + ":" + rg + ":"); err != nil {
+		log.Printf("[aci] cleanup rg %s/%s: %v", sub, rg, err)
+	}
 }

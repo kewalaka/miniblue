@@ -5,7 +5,7 @@ import (
 )
 
 func TestVNetSubnetLifecycle(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	av := "?api-version=2023-09-01"
@@ -47,7 +47,7 @@ func TestVNetSubnetLifecycle(t *testing.T) {
 }
 
 func TestVNetInlineSubnetsPersist(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	av := "?api-version=2023-09-01"
@@ -103,7 +103,7 @@ func TestVNetInlineSubnetsPersist(t *testing.T) {
 }
 
 func TestVNetPrivateEndpointVNetPoliciesRoundTrip(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	av := "?api-version=2023-09-01"
@@ -145,7 +145,7 @@ func TestVNetPrivateEndpointVNetPoliciesRoundTrip(t *testing.T) {
 }
 
 func TestSubnetOnNonexistentVNet(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	base := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	av := "?api-version=2023-09-01"
@@ -157,7 +157,7 @@ func TestSubnetOnNonexistentVNet(t *testing.T) {
 }
 
 func TestSubnetNetworkSecurityGroupAssociation(t *testing.T) {
-	ts := setupServer()
+	ts := setupServer(t)
 	defer ts.Close()
 	vnetBase := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks"
 	nsgBase := ts.URL + "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups"

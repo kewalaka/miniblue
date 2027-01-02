@@ -1,11 +1,17 @@
 package servicebus
 
-import "github.com/kewalaka/miniblue/internal/store"
+import (
+	"log"
+
+	"github.com/kewalaka/miniblue/internal/store"
+)
 
 // CleanupRG removes the namespaces, queues and topics of a resource group.
 func CleanupRG(s *store.Store, sub, rg string) {
 	p := sub + ":" + rg + ":"
-	s.DeleteByPrefix("sb:namespace:" + p)
-	s.DeleteByPrefix("sb:armqueue:" + p)
-	s.DeleteByPrefix("sb:armtopic:" + p)
+	for _, prefix := range []string{"sb:namespace:" + p, "sb:armqueue:" + p, "sb:armtopic:" + p} {
+		if _, err := s.RemovePrefix(prefix); err != nil {
+			log.Printf("servicebus cleanup %s: %v", prefix, err)
+		}
+	}
 }

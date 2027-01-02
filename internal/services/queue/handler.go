@@ -2,7 +2,10 @@ package queue
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -27,6 +30,37 @@ type Handler struct {
 
 func NewHandler(s *store.Store) *Handler {
 	return &Handler{store: s}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("queue write response: %v", err)
+	}
+}
+
+func (h *Handler) scanItems(prefix string) ([]any, error) {
+	entries, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(entries))
+	for _, kv := range entries {
+		var item any
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -58,7 +92,12 @@ func (h *Handler) CreateQueue(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "queueName")
 
 	k := h.queueKey(account, name)
-	if h.store.Exists(k) {
+	_, exists, err := h.store.Lookup(k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if exists {
 		azerr.Conflict(w, "StorageQueue", name)
 		return
 	}
@@ -67,7 +106,10 @@ func (h *Handler) CreateQueue(w http.ResponseWriter, r *http.Request) {
 		"name":    name,
 		"created": time.Now().UTC().Format(time.RFC3339),
 	}
-	h.store.Set(k, meta)
+	if err := h.store.Put(k, meta); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -75,32 +117,53 @@ func (h *Handler) GetQueue(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Exists(h.queueKey(account, name)) {
+	_, exists, err := h.store.Lookup(h.queueKey(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "StorageQueue", name)
 		return
 	}
-	count := h.store.CountByPrefix(h.msgPrefix(account, name))
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	entries, err := h.store.Scan(h.msgPrefix(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"name":                    name,
-		"approximateMessageCount": count,
+		"approximateMessageCount": len(entries),
 	})
 }
 
 func (h *Handler) ListQueues(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
-	items := h.store.ListByPrefix(h.queueKey(account, ""))
-	json.NewEncoder(w).Encode(map[string]interface{}{"queueUrls": items})
+	items, err := h.scanItems(h.queueKey(account, ""))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"queueUrls": items})
 }
 
 func (h *Handler) DeleteQueue(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Delete(h.queueKey(account, name)) {
+	deleted, err := h.store.Remove(h.queueKey(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "StorageQueue", name)
 		return
 	}
-	h.store.DeleteByPrefix(h.msgPrefix(account, name))
+	if _, err := h.store.RemovePrefix(h.msgPrefix(account, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -108,7 +171,12 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Exists(h.queueKey(account, name)) {
+	_, exists, err := h.store.Lookup(h.queueKey(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "StorageQueue", name)
 		return
 	}
@@ -116,7 +184,10 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		MessageText string `json:"messageText"`
 	}
-	json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "Invalid message body: "+err.Error())
+		return
+	}
 
 	h.msgId++
 	now := time.Now().UTC()
@@ -129,33 +200,52 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 		DequeueCount:   0,
 	}
 
-	h.store.Set(h.msgPrefix(account, name)+msg.MessageId, msg)
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(msg)
+	if err := h.store.Put(h.msgPrefix(account, name)+msg.MessageId, msg); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, msg)
 }
 
 func (h *Handler) ReceiveMessages(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Exists(h.queueKey(account, name)) {
+	_, exists, err := h.store.Lookup(h.queueKey(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "StorageQueue", name)
 		return
 	}
 
-	items := h.store.ListByPrefix(h.msgPrefix(account, name))
-	json.NewEncoder(w).Encode(map[string]interface{}{"messages": items})
+	items, err := h.scanItems(h.msgPrefix(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"messages": items})
 }
 
 func (h *Handler) ClearMessages(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	name := chi.URLParam(r, "queueName")
 
-	if !h.store.Exists(h.queueKey(account, name)) {
+	_, exists, err := h.store.Lookup(h.queueKey(account, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !exists {
 		azerr.NotFound(w, "StorageQueue", name)
 		return
 	}
 
-	h.store.DeleteByPrefix(h.msgPrefix(account, name))
+	if _, err := h.store.RemovePrefix(h.msgPrefix(account, name)); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

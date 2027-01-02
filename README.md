@@ -101,8 +101,6 @@ This configuration targets azurerm v4 and v5 (CI runs 5.10.0). The `skip_provide
 | Real Redis connectivity | `REDIS_URL=redis://host:6379` |
 | Real Docker containers (ACI) | Docker daemon running |
 | Real k3s cluster per AKS resource | `AKS_BACKEND=k3s` (Docker daemon required) |
-| File persistence | `PERSISTENCE=1` |
-| Postgres persistence | `DATABASE_URL=postgres://...` |
 
 Real backends shell out to the host Docker daemon. The default `kewalaka/miniblue:latest` image is `FROM scratch` and has no Docker CLI, so use the binary install (Homebrew or the releases page) or the `full` Docker target, which includes it:
 
@@ -122,8 +120,8 @@ miniblue stops and removes its k3s containers on graceful shutdown (`SIGTERM`, `
 | `PORT` | `4566` | HTTP port |
 | `TLS_PORT` | `4567` | HTTPS port |
 | `LOG_LEVEL` | `info` | debug, info, warn, error |
-| `SERVICES` | all | Comma-separated list to enable selectively |
-| `PERSISTENCE` | off | Set to `1` for file-based persistence |
+| `MINIBLUE_STATE_FILE` | `~/.miniblue/state.json` | File path for atomic Emulator state persistence (`/data/state.json` in Docker) |
+| `LOCAL_AZURE_CERT_DIR` | `~/.miniblue` | Directory for generated TLS certificate and key |
 
 See the full configuration reference in the [docs](https://miniblue.kewalaka.nz/getting-started/configuration/).
 

@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -27,30 +28,43 @@ func requestHasManagedDiskID(request map[string]interface{}) bool {
 
 // syncDependencies persists the auto-created OS disk and refreshes the
 // disk/NIC back-references for a VM record just written to the store.
-func syncDependencies(s *store.Store, sub, rg string, requestSuppliedManagedDisk bool, rec map[string]interface{}) {
-	ensureAutoManagedOSDisk(s, sub, rg, requestSuppliedManagedDisk, rec)
-	clearReferences(s, sub, rec)
-	setReferences(s, sub, rec)
+func syncDependencies(s *store.Store, sub, rg string, requestSuppliedManagedDisk bool, rec map[string]interface{}) error {
+	if err := ensureAutoManagedOSDisk(s, sub, rg, requestSuppliedManagedDisk, rec); err != nil {
+		return err
+	}
+	if err := clearReferences(s, sub, rec); err != nil {
+		return err
+	}
+	return setReferences(s, sub, rec)
 }
 
 // removeDependencies is the delete-side counterpart of syncDependencies.
-func removeDependencies(s *store.Store, sub, rg string, rec map[string]interface{}) {
-	clearReferences(s, sub, rec)
+func removeDependencies(s *store.Store, sub, rg string, rec map[string]interface{}) error {
+	if err := clearReferences(s, sub, rec); err != nil {
+		return err
+	}
 	osDiskName := firstString(asMap(asMap(asMap(rec["properties"])["storageProfile"])["osDisk"])["name"])
 	if osDiskName == "" {
-		return
+		return nil
 	}
 	k := diskKey(sub, rg, osDiskName)
-	if disk, ok := s.Get(k); ok && autoCreatedBy(disk, firstString(rec["id"])) {
-		s.Delete(k)
+	disk, ok, err := store.GetAs[map[string]interface{}](s, k)
+	if err != nil {
+		return err
 	}
+	if ok && autoCreatedBy(disk, firstString(rec["id"])) {
+		if _, err := s.Remove(k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // autoCreatedBy reports whether the stored disk is the OS disk the given VM
 // auto-created. A disk with no recorded creator was made through the managed
 // disk API and never belongs to a VM.
-func autoCreatedBy(disk interface{}, vmID string) bool {
-	owner := firstString(asMap(disk)["_autoCreatedBy"])
+func autoCreatedBy(disk map[string]interface{}, vmID string) bool {
+	owner := firstString(disk["_autoCreatedBy"])
 	return owner != "" && strings.EqualFold(owner, vmID)
 }
 
@@ -67,21 +81,25 @@ func autoOSDiskName(requestSuppliedManagedDisk bool, rec map[string]interface{})
 // osDiskConflict returns the name of the VM's auto-created OS disk when a
 // disk of that name already exists and the VM did not create it. Azure
 // rejects such a request rather than adopting the existing disk.
-func osDiskConflict(s *store.Store, sub, rg string, requestSuppliedManagedDisk bool, rec map[string]interface{}) string {
+func osDiskConflict(s *store.Store, sub, rg string, requestSuppliedManagedDisk bool, rec map[string]interface{}) (string, error) {
 	name := autoOSDiskName(requestSuppliedManagedDisk, rec)
 	if name == "" {
-		return ""
+		return "", nil
 	}
-	if disk, ok := s.Get(diskKey(sub, rg, name)); ok && !autoCreatedBy(disk, firstString(rec["id"])) {
-		return name
+	disk, ok, err := store.GetAs[map[string]interface{}](s, diskKey(sub, rg, name))
+	if err != nil {
+		return "", err
 	}
-	return ""
+	if ok && !autoCreatedBy(disk, firstString(rec["id"])) {
+		return name, nil
+	}
+	return "", nil
 }
 
-func ensureAutoManagedOSDisk(s *store.Store, sub, rg string, requestSuppliedManagedDisk bool, rec map[string]interface{}) {
+func ensureAutoManagedOSDisk(s *store.Store, sub, rg string, requestSuppliedManagedDisk bool, rec map[string]interface{}) error {
 	name := autoOSDiskName(requestSuppliedManagedDisk, rec)
 	if name == "" {
-		return
+		return nil
 	}
 	storageProfile := asMap(asMap(rec["properties"])["storageProfile"])
 	osDisk := asMap(storageProfile["osDisk"])
@@ -89,12 +107,16 @@ func ensureAutoManagedOSDisk(s *store.Store, sub, rg string, requestSuppliedMana
 	vmID := firstString(rec["id"])
 	k := diskKey(sub, rg, name)
 	var existingProps map[string]interface{}
-	if v, ok := s.Get(k); ok {
+	existingDisk, ok, err := store.GetAs[map[string]interface{}](s, k)
+	if err != nil {
+		return err
+	}
+	if ok {
 		// Never take over a disk this VM did not create.
-		if !autoCreatedBy(v, vmID) {
-			return
+		if !autoCreatedBy(existingDisk, vmID) {
+			return nil
 		}
-		existingProps = asMap(asMap(v)["properties"])
+		existingProps = asMap(existingDisk["properties"])
 	}
 
 	managedDisk := asMap(osDisk["managedDisk"])
@@ -103,7 +125,7 @@ func ensureAutoManagedOSDisk(s *store.Store, sub, rg string, requestSuppliedMana
 	sizeGB := firstNumber(osDisk["diskSizeGB"], defaultSize)
 	timeCreated := firstString(existingProps["timeCreated"], time.Now().UTC().Format(time.RFC3339))
 
-	s.Set(k, map[string]interface{}{
+	return s.Put(k, map[string]interface{}{
 		"id":       firstString(idFromRef(managedDisk), diskARMID(sub, rg, name)),
 		"name":     name,
 		"type":     "Microsoft.Compute/disks",
@@ -133,14 +155,16 @@ func ensureAutoManagedOSDisk(s *store.Store, sub, rg string, requestSuppliedMana
 }
 
 // setReferences marks every NIC and managed disk the VM uses as attached to it.
-func setReferences(s *store.Store, sub string, rec map[string]interface{}) {
+func setReferences(s *store.Store, sub string, rec map[string]interface{}) error {
 	vmID := firstString(rec["id"])
 	props := asMap(rec["properties"])
 	for _, nic := range asArray(asMap(props["networkProfile"])["networkInterfaces"]) {
 		if nicID := idFromRef(nic); nicID != "" {
-			updateResources(s, "nic:"+sub+":", hasID(nicID), func(p map[string]interface{}) {
+			if err := updateResources(s, "nic:"+sub+":", hasID(nicID), func(p map[string]interface{}) {
 				p["virtualMachine"] = map[string]interface{}{"id": vmID}
-			})
+			}); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -153,22 +177,27 @@ func setReferences(s *store.Store, sub string, rec map[string]interface{}) {
 		if diskID == "" {
 			continue
 		}
-		updateResources(s, "disk:"+sub+":", hasID(diskID), func(p map[string]interface{}) {
+		if err := updateResources(s, "disk:"+sub+":", hasID(diskID), func(p map[string]interface{}) {
 			p["managedBy"] = vmID
 			p["diskState"] = "Attached"
-		})
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // clearReferences detaches every NIC and disk currently pointing at the VM.
-func clearReferences(s *store.Store, sub string, rec map[string]interface{}) {
+func clearReferences(s *store.Store, sub string, rec map[string]interface{}) error {
 	vmID := firstString(rec["id"])
-	updateResources(s, "nic:"+sub+":", func(nic map[string]interface{}) bool {
+	if err := updateResources(s, "nic:"+sub+":", func(nic map[string]interface{}) bool {
 		return strings.EqualFold(idFromRef(asMap(nic["properties"])["virtualMachine"]), vmID)
 	}, func(p map[string]interface{}) {
 		delete(p, "virtualMachine")
-	})
-	updateResources(s, "disk:"+sub+":", func(disk map[string]interface{}) bool {
+	}); err != nil {
+		return err
+	}
+	return updateResources(s, "disk:"+sub+":", func(disk map[string]interface{}) bool {
 		return strings.EqualFold(firstString(asMap(disk["properties"])["managedBy"]), vmID)
 	}, func(p map[string]interface{}) {
 		p["managedBy"] = ""
@@ -183,22 +212,26 @@ func hasID(id string) func(resource map[string]interface{}) bool {
 }
 
 // updateResources applies fn to the properties of every stored resource under
-// prefix that match accepts. Handlers encode stored maps without locking, so
-// the change is made on a deep copy that replaces the stored value.
-func updateResources(s *store.Store, prefix string, match func(resource map[string]interface{}) bool, fn func(props map[string]interface{})) {
-	for _, k := range s.ListKeysByPrefix(prefix) {
-		v, ok := s.Get(k)
-		if !ok {
-			continue
+// prefix that match accepts.
+func updateResources(s *store.Store, prefix string, match func(resource map[string]interface{}) bool, fn func(props map[string]interface{})) error {
+	entries, err := s.Scan(prefix)
+	if err != nil {
+		return err
+	}
+	for _, kv := range entries {
+		var resource map[string]interface{}
+		if err := json.Unmarshal(kv.Value, &resource); err != nil {
+			return err
 		}
-		resource := asMap(v)
 		if resource == nil || !match(resource) {
 			continue
 		}
-		updated := asMap(recursiveCopy(resource))
-		if props := asMap(updated["properties"]); props != nil {
+		if props := asMap(resource["properties"]); props != nil {
 			fn(props)
-			s.Set(k, updated)
+			if err := s.Put(kv.Key, resource); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }

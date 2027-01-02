@@ -129,8 +129,7 @@ func TestDiffLegacyARMRoutes(t *testing.T) {
 }
 
 func TestLegacyARMRouteFreeze(t *testing.T) {
-	t.Setenv("SERVICES", "")
-	s := New()
+	s := newTestServer(t)
 
 	current := collectLegacyARMRoutes(s.router)
 	frozen := readLegacyARMRoutesFile(t, filepath.Join("testdata", "legacy_arm_routes.txt"))
@@ -226,7 +225,7 @@ func diffLegacyARMRoutes(current, frozen []string) (unexpected, stale []string) 
 }
 
 func TestServerScopeExistsAndRGDeleteCascade(t *testing.T) {
-	s := New()
+	s := newTestServer(t)
 	s.armTypes.Register(arm.Type{
 		Name:        "Microsoft.Test/widgets",
 		APIVersions: []string{"2024-01-01"},
@@ -281,4 +280,3 @@ func TestServerScopeExistsAndRGDeleteCascade(t *testing.T) {
 		t.Fatalf("GET widget after RG delete: status = %d, want 404", w.Code)
 	}
 }
-

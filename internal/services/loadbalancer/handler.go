@@ -2,6 +2,9 @@ package loadbalancer
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -63,8 +66,12 @@ func (h *Handler) key(sub, rg, name string) string {
 
 func (h *Handler) ListInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("lb:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("lb:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) backendPoolKey(sub, rg, lb, pool string) string {
@@ -281,19 +288,28 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "loadBalancerName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	k := h.key(sub, rg, name)
-	existing, exists := h.store.Get(k)
-	lb := buildResponse(sub, rg, name, input, existing)
-	h.store.Set(k, lb)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(lb)
+	lb := buildResponse(sub, rg, name, input, existing)
+	if err := h.store.Put(k, lb); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, lb)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -301,12 +317,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "loadBalancerName")
 
-	v, ok := h.store.Get(h.key(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -314,7 +334,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "loadBalancerName")
 
-	if !h.store.Delete(h.key(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers", name)
 		return
 	}
@@ -324,16 +349,24 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("lb:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("lb:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) ListBackendAddressPools(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	lb := chi.URLParam(r, "loadBalancerName")
-	items := h.store.ListByPrefix("lb:bap:" + sub + ":" + rg + ":" + lb + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("lb:bap:" + sub + ":" + rg + ":" + lb + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateBackendAddressPool(w http.ResponseWriter, r *http.Request) {
@@ -343,19 +376,28 @@ func (h *Handler) CreateOrUpdateBackendAddressPool(w http.ResponseWriter, r *htt
 	name := chi.URLParam(r, "backendAddressPoolName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	k := h.backendPoolKey(sub, rg, lb, name)
-	existing, exists := h.store.Get(k)
-	pool := buildBackendAddressPoolResponse(sub, rg, lb, name, input, existing)
-	h.store.Set(k, pool)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(pool)
+	pool := buildBackendAddressPoolResponse(sub, rg, lb, name, input, existing)
+	if err := h.store.Put(k, pool); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, pool)
 }
 
 func (h *Handler) GetBackendAddressPool(w http.ResponseWriter, r *http.Request) {
@@ -364,12 +406,16 @@ func (h *Handler) GetBackendAddressPool(w http.ResponseWriter, r *http.Request) 
 	lb := chi.URLParam(r, "loadBalancerName")
 	name := chi.URLParam(r, "backendAddressPoolName")
 
-	v, ok := h.store.Get(h.backendPoolKey(sub, rg, lb, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.backendPoolKey(sub, rg, lb, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers/backendAddressPools", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteBackendAddressPool(w http.ResponseWriter, r *http.Request) {
@@ -378,7 +424,12 @@ func (h *Handler) DeleteBackendAddressPool(w http.ResponseWriter, r *http.Reques
 	lb := chi.URLParam(r, "loadBalancerName")
 	name := chi.URLParam(r, "backendAddressPoolName")
 
-	if !h.store.Delete(h.backendPoolKey(sub, rg, lb, name)) {
+	deleted, err := h.store.Remove(h.backendPoolKey(sub, rg, lb, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers/backendAddressPools", name)
 		return
 	}
@@ -389,8 +440,12 @@ func (h *Handler) ListProbes(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	lb := chi.URLParam(r, "loadBalancerName")
-	items := h.store.ListByPrefix("lb:probe:" + sub + ":" + rg + ":" + lb + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("lb:probe:" + sub + ":" + rg + ":" + lb + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateProbe(w http.ResponseWriter, r *http.Request) {
@@ -400,19 +455,28 @@ func (h *Handler) CreateOrUpdateProbe(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "probeName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	k := h.probeKey(sub, rg, lb, name)
-	existing, exists := h.store.Get(k)
-	probe := buildProbeResponse(sub, rg, lb, name, input, existing)
-	h.store.Set(k, probe)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(probe)
+	probe := buildProbeResponse(sub, rg, lb, name, input, existing)
+	if err := h.store.Put(k, probe); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, probe)
 }
 
 func (h *Handler) GetProbe(w http.ResponseWriter, r *http.Request) {
@@ -421,12 +485,16 @@ func (h *Handler) GetProbe(w http.ResponseWriter, r *http.Request) {
 	lb := chi.URLParam(r, "loadBalancerName")
 	name := chi.URLParam(r, "probeName")
 
-	v, ok := h.store.Get(h.probeKey(sub, rg, lb, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.probeKey(sub, rg, lb, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers/probes", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteProbe(w http.ResponseWriter, r *http.Request) {
@@ -435,7 +503,12 @@ func (h *Handler) DeleteProbe(w http.ResponseWriter, r *http.Request) {
 	lb := chi.URLParam(r, "loadBalancerName")
 	name := chi.URLParam(r, "probeName")
 
-	if !h.store.Delete(h.probeKey(sub, rg, lb, name)) {
+	deleted, err := h.store.Remove(h.probeKey(sub, rg, lb, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers/probes", name)
 		return
 	}
@@ -446,8 +519,12 @@ func (h *Handler) ListLoadBalancingRules(w http.ResponseWriter, r *http.Request)
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
 	lb := chi.URLParam(r, "loadBalancerName")
-	items := h.store.ListByPrefix("lb:rule:" + sub + ":" + rg + ":" + lb + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("lb:rule:" + sub + ":" + rg + ":" + lb + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func (h *Handler) CreateOrUpdateLoadBalancingRule(w http.ResponseWriter, r *http.Request) {
@@ -457,19 +534,28 @@ func (h *Handler) CreateOrUpdateLoadBalancingRule(w http.ResponseWriter, r *http
 	name := chi.URLParam(r, "ruleName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	k := h.lbRuleKey(sub, rg, lb, name)
-	existing, exists := h.store.Get(k)
-	rule := buildLoadBalancingRuleResponse(sub, rg, lb, name, input, existing)
-	h.store.Set(k, rule)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(rule)
+	rule := buildLoadBalancingRuleResponse(sub, rg, lb, name, input, existing)
+	if err := h.store.Put(k, rule); err != nil {
+		azerr.Write(w, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, rule)
 }
 
 func (h *Handler) GetLoadBalancingRule(w http.ResponseWriter, r *http.Request) {
@@ -478,12 +564,16 @@ func (h *Handler) GetLoadBalancingRule(w http.ResponseWriter, r *http.Request) {
 	lb := chi.URLParam(r, "loadBalancerName")
 	name := chi.URLParam(r, "ruleName")
 
-	v, ok := h.store.Get(h.lbRuleKey(sub, rg, lb, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.lbRuleKey(sub, rg, lb, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers/loadBalancingRules", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteLoadBalancingRule(w http.ResponseWriter, r *http.Request) {
@@ -492,9 +582,45 @@ func (h *Handler) DeleteLoadBalancingRule(w http.ResponseWriter, r *http.Request
 	lb := chi.URLParam(r, "loadBalancerName")
 	name := chi.URLParam(r, "ruleName")
 
-	if !h.store.Delete(h.lbRuleKey(sub, rg, lb, name)) {
+	deleted, err := h.store.Remove(h.lbRuleKey(sub, rg, lb, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/loadBalancers/loadBalancingRules", name)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (h *Handler) scanItems(prefix string) ([]interface{}, error) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("loadbalancer: write response: %v", err)
+	}
 }

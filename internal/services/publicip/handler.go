@@ -2,7 +2,10 @@ package publicip
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"sync/atomic"
 
@@ -39,8 +42,12 @@ func (h *Handler) key(sub, rg, name string) string {
 
 func (h *Handler) ListInSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
-	items := h.store.ListByPrefix("publicip:" + sub + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("publicip:" + sub + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
 }
 
 func nextIP() string {
@@ -126,28 +133,35 @@ func (h *Handler) CreateOrUpdate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "publicIpAddressName")
 
 	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		azerr.BadRequest(w, "The request content was invalid: "+err.Error())
+		return
+	}
 
 	var existingIP string
 	k := h.key(sub, rg, name)
-	existing, exists := h.store.Get(k)
+	existing, exists, err := store.GetAs[map[string]interface{}](h.store, k)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if exists {
-		if m, ok := existing.(map[string]interface{}); ok {
-			if p, ok := m["properties"].(map[string]interface{}); ok {
-				existingIP, _ = p["ipAddress"].(string)
-			}
+		if p, ok := existing["properties"].(map[string]interface{}); ok {
+			existingIP, _ = p["ipAddress"].(string)
 		}
 	}
 
 	pip := buildResponse(sub, rg, name, input, existingIP)
-	h.store.Set(k, pip)
-
-	if exists {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
+	if err := h.store.Put(k, pip); err != nil {
+		azerr.Write(w, err)
+		return
 	}
-	json.NewEncoder(w).Encode(pip)
+
+	status := http.StatusCreated
+	if exists {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, pip)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -155,12 +169,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "publicIpAddressName")
 
-	v, ok := h.store.Get(h.key(sub, rg, name))
+	v, ok, err := store.GetAs[map[string]interface{}](h.store, h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		azerr.NotFound(w, "Microsoft.Network/publicIPAddresses", name)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +186,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	name := chi.URLParam(r, "publicIpAddressName")
 
-	if !h.store.Delete(h.key(sub, rg, name)) {
+	deleted, err := h.store.Remove(h.key(sub, rg, name))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		azerr.NotFound(w, "Microsoft.Network/publicIPAddresses", name)
 		return
 	}
@@ -178,6 +201,41 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	sub := chi.URLParam(r, "subscriptionId")
 	rg := chi.URLParam(r, "resourceGroupName")
-	items := h.store.ListByPrefix("publicip:" + sub + ":" + rg + ":")
-	json.NewEncoder(w).Encode(map[string]interface{}{"value": items})
+	items, err := h.scanItems("publicip:" + sub + ":" + rg + ":")
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"value": items})
+}
+
+func (h *Handler) scanItems(prefix string) ([]interface{}, error) {
+	kvs, err := h.store.Scan(prefix)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]interface{}, 0, len(kvs))
+	for _, kv := range kvs {
+		var item interface{}
+		if err := json.Unmarshal(kv.Value, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if _, err := w.Write(append(raw, '\n')); err != nil {
+		log.Printf("publicip: write response: %v", err)
+	}
 }

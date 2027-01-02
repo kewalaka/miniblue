@@ -14,7 +14,7 @@ const vmAV = "?api-version=2024-07-01"
 
 func setupVMServer(t *testing.T) *httptest.Server {
 	t.Setenv("MINIBLUE_DISABLE_DOCKER", "1")
-	return setupServer()
+	return setupServer(t)
 }
 
 func createRG(t *testing.T, ts *httptest.Server, sub, rg string) {

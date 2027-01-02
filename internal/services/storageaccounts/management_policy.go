@@ -1,10 +1,11 @@
 package storageaccounts
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 func (h *Handler) managementPolicyKey(sub, rg, account string) string {
@@ -30,19 +31,28 @@ func (h *Handler) SetManagementPolicy(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	account := chi.URLParam(r, "accountName")
 
-	if _, ok := h.store.Get(h.storageAccountKey(sub, rg, account)); !ok {
+	_, acctExists, err := h.store.Lookup(h.storageAccountKey(sub, rg, account))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !acctExists {
 		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/managementPolicies", "default")
 		return
 	}
 
-	var input map[string]interface{}
-	json.NewDecoder(r.Body).Decode(&input)
+	input, ok := decodeOptionalBody(w, r)
+	if !ok {
+		return
+	}
 
 	resp := h.buildManagementPolicyResponse(sub, rg, account, input)
-	h.store.Set(h.managementPolicyKey(sub, rg, account), resp)
+	if err := h.store.Put(h.managementPolicyKey(sub, rg, account), resp); err != nil {
+		azerr.Write(w, err)
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) GetManagementPolicy(w http.ResponseWriter, r *http.Request) {
@@ -50,12 +60,16 @@ func (h *Handler) GetManagementPolicy(w http.ResponseWriter, r *http.Request) {
 	rg := chi.URLParam(r, "resourceGroupName")
 	account := chi.URLParam(r, "accountName")
 
-	v, ok := h.store.Get(h.managementPolicyKey(sub, rg, account))
+	v, ok, err := store.GetAs[any](h.store, h.managementPolicyKey(sub, rg, account))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
 	if !ok {
 		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/managementPolicies", "default")
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) DeleteManagementPolicy(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +77,12 @@ func (h *Handler) DeleteManagementPolicy(w http.ResponseWriter, r *http.Request)
 	rg := chi.URLParam(r, "resourceGroupName")
 	account := chi.URLParam(r, "accountName")
 
-	if !h.store.Delete(h.managementPolicyKey(sub, rg, account)) {
+	deleted, err := h.store.Remove(h.managementPolicyKey(sub, rg, account))
+	if err != nil {
+		azerr.Write(w, err)
+		return
+	}
+	if !deleted {
 		writeServiceNotFound(w, "Microsoft.Storage/storageAccounts/managementPolicies", "default")
 		return
 	}

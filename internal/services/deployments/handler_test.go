@@ -5,11 +5,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/kewalaka/miniblue/internal/store"
 )
+
+func newTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
 
 // fakeDispatcher records every call and returns 201.
 type call struct{ method, path string }
@@ -27,7 +37,9 @@ func do(t *testing.T, h http.Handler, method, path string, body interface{}) *ht
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
-		_ = json.NewEncoder(&buf).Encode(body)
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	req.Header.Set("Content-Type", "application/json")
@@ -39,7 +51,7 @@ func do(t *testing.T, h http.Handler, method, path string, body interface{}) *ht
 func TestSimpleDeploymentDispatchesEachResource(t *testing.T) {
 	dispatch, calls := newFakeDispatcher()
 	r := chi.NewRouter()
-	NewHandler(store.New(), dispatch).Register(r)
+	NewHandler(newTestStore(t), dispatch).Register(r)
 
 	body := map[string]interface{}{
 		"properties": map[string]interface{}{
@@ -69,7 +81,9 @@ func TestSimpleDeploymentDispatchesEachResource(t *testing.T) {
 		t.Fatalf("PUT: %d %s", resp.Code, resp.Body.String())
 	}
 	var out map[string]interface{}
-	json.Unmarshal(resp.Body.Bytes(), &out)
+	if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if state := out["properties"].(map[string]interface{})["provisioningState"]; state != "Succeeded" {
 		t.Errorf("provisioningState: got %v", state)
 	}
@@ -84,7 +98,7 @@ func TestSimpleDeploymentDispatchesEachResource(t *testing.T) {
 func TestParameterAndVariableSubstitution(t *testing.T) {
 	dispatch, calls := newFakeDispatcher()
 	r := chi.NewRouter()
-	NewHandler(store.New(), dispatch).Register(r)
+	NewHandler(newTestStore(t), dispatch).Register(r)
 
 	body := map[string]interface{}{
 		"properties": map[string]interface{}{
@@ -130,7 +144,7 @@ func TestDispatcherFailureMarksDeploymentFailed(t *testing.T) {
 	failing := func(method, path string, body []byte) (int, []byte) {
 		return 500, []byte(`{"error":"boom"}`)
 	}
-	NewHandler(store.New(), failing).Register(r)
+	NewHandler(newTestStore(t), failing).Register(r)
 
 	body := map[string]interface{}{
 		"properties": map[string]interface{}{
@@ -153,7 +167,9 @@ func TestDispatcherFailureMarksDeploymentFailed(t *testing.T) {
 		t.Fatalf("%d %s", resp.Code, resp.Body.String())
 	}
 	var out map[string]interface{}
-	json.Unmarshal(resp.Body.Bytes(), &out)
+	if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	props := out["properties"].(map[string]interface{})
 	if props["provisioningState"] != "Failed" {
 		t.Errorf("state: %v", props["provisioningState"])
@@ -166,7 +182,7 @@ func TestDispatcherFailureMarksDeploymentFailed(t *testing.T) {
 func TestGetDelete(t *testing.T) {
 	dispatch, _ := newFakeDispatcher()
 	r := chi.NewRouter()
-	NewHandler(store.New(), dispatch).Register(r)
+	NewHandler(newTestStore(t), dispatch).Register(r)
 
 	body := map[string]interface{}{
 		"properties": map[string]interface{}{

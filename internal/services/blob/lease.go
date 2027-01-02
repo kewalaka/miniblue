@@ -418,6 +418,7 @@ func writeBlobLeaseError(w http.ResponseWriter, status int, code, message string
 	w.Header().Set("x-ms-request-id", reqID)
 	w.Header().Set("x-ms-error-code", code)
 	w.WriteHeader(status)
+	// Status and headers are already committed.
 	_, _ = fmt.Fprintf(w,
 		`<?xml version="1.0" encoding="utf-8"?>`+
 			`<Error><Code>%s</Code><Message>%s`+

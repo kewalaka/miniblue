@@ -206,6 +206,34 @@ var restartCases = []restartCase{
 			{name: "list", path: restartARM + "Microsoft.DBforPostgreSQL/flexibleServers" + restartAV},
 		},
 	},
+	{
+		name: "table",
+		setup: func(t *testing.T, base string) {
+			do := func(method, u, body string, want int) {
+				req, err := http.NewRequest(method, u, strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json;odata=minimalmetadata")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				if resp.StatusCode != want {
+					t.Fatalf("%s %s: status %d, want %d", method, u, resp.StatusCode, want)
+				}
+			}
+			do("POST", base+"/table/restartacct/Tables", `{"TableName":"RestartOrders"}`, 201)
+			do("POST", base+"/table/restartacct/RestartOrders", `{"PartitionKey":"p1","RowKey":"r1","Amount":99,"Active":true}`, 201)
+		},
+		reads: []restartRead{
+			{name: "list tables", path: "/table/restartacct/Tables"},
+			{name: "get entity", path: "/table/restartacct/RestartOrders(PartitionKey='p1',RowKey='r1')"},
+			{name: "query entities", path: "/table/restartacct/RestartOrders()?$filter=Amount%20eq%2099"},
+		},
+	},
 }
 
 func TestRestartRoundTrip(t *testing.T) {

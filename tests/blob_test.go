@@ -264,7 +264,10 @@ func TestBlobNestedPathLease(t *testing.T) {
 	doRequest(t, "PUT", base, "").Body.Close()
 	doRequest(t, "PUT", nested, "").Body.Close()
 
-	req, _ := http.NewRequest("PUT", nested+"?comp=lease", nil)
+	req, err := http.NewRequest("PUT", nested+"?comp=lease", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("x-ms-lease-action", "acquire")
 	req.Header.Set("x-ms-lease-duration", "60")
 	req.Header.Set("x-ms-proposed-lease-id", "11111111-1111-1111-1111-111111111111")
@@ -319,5 +322,90 @@ func TestBlobNotFoundTerminatesResponse(t *testing.T) {
 		if cl := resp.Header.Get("Content-Length"); cl == "" {
 			t.Errorf("%s: missing Content-Length on 404 response", method)
 		}
+	}
+}
+
+func TestBlobSDKParityStatusAndRange(t *testing.T) {
+	ts := setupServer()
+	defer ts.Close()
+	base := ts.URL + "/blob/devstoreaccount1/sdkcont"
+
+	// Container does not exist yet -> GET/HEAD ?restype=container and DELETE return 404 ContainerNotFound
+	for _, method := range []string{"GET", "HEAD", "DELETE"} {
+		resp := doRequest(t, method, base+"?restype=container", "")
+		expectStatus(t, resp, 404)
+		if got := resp.Header.Get("x-ms-error-code"); got != "ContainerNotFound" {
+			t.Fatalf("%s missing container: expected ContainerNotFound, got %q", method, got)
+		}
+		_ = resp.Body.Close()
+	}
+
+	// First create -> 201, duplicate create -> 409 ContainerAlreadyExists
+	resp := doRequest(t, "PUT", base+"?restype=container", "")
+	expectStatus(t, resp, 201)
+	if resp.Header.Get("ETag") == "" || resp.Header.Get("Last-Modified") == "" {
+		t.Fatal("expected ETag and Last-Modified on CreateContainer")
+	}
+	_ = resp.Body.Close()
+
+	resp = doRequest(t, "PUT", base+"?restype=container", "")
+	expectStatus(t, resp, 409)
+	if got := resp.Header.Get("x-ms-error-code"); got != "ContainerAlreadyExists" {
+		t.Fatalf("expected ContainerAlreadyExists, got %q", got)
+	}
+	_ = resp.Body.Close()
+
+	// Container exists -> GET/HEAD ?restype=container return 200
+	for _, method := range []string{"GET", "HEAD"} {
+		resp := doRequest(t, method, base+"?restype=container", "")
+		expectStatus(t, resp, 200)
+		_ = resp.Body.Close()
+	}
+
+	// Delete missing blob -> 404 BlobNotFound
+	resp = doRequest(t, "DELETE", base+"/missing.bin", "")
+	expectStatus(t, resp, 404)
+	if got := resp.Header.Get("x-ms-error-code"); got != "BlobNotFound" {
+		t.Fatalf("expected BlobNotFound, got %q", got)
+	}
+	_ = resp.Body.Close()
+
+	// Upload + byte-range download -> 206 Partial Content
+	resp = doRequest(t, "PUT", base+"/range.txt", "0123456789")
+	expectStatus(t, resp, 201)
+	_ = resp.Body.Close()
+
+	resp = doBlobRequest(t, "GET", base+"/range.txt", "", map[string]string{
+		"x-ms-range": "bytes=2-5",
+	})
+	expectStatus(t, resp, 206)
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "2345" {
+		t.Fatalf("expected range body '2345', got %q", string(body))
+	}
+	if got := resp.Header.Get("Content-Range"); got != "bytes 2-5/10" {
+		t.Fatalf("expected Content-Range 'bytes 2-5/10', got %q", got)
+	}
+
+	// Staged block upload -> assembled bytes
+	_ = doRequest(t, "PUT", base+"/staged.txt?comp=block&blockid=YQ==", "hello ").Body.Close()
+	_ = doRequest(t, "PUT", base+"/staged.txt?comp=block&blockid=Yg==", "world").Body.Close()
+	resp = doRequest(t, "PUT", base+"/staged.txt?comp=blocklist", `<BlockList><Latest>YQ==</Latest><Latest>Yg==</Latest></BlockList>`)
+	expectStatus(t, resp, 201)
+	_ = resp.Body.Close()
+
+	resp = doRequest(t, "GET", base+"/staged.txt", "")
+	expectStatus(t, resp, 200)
+	assembled, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(assembled) != "hello world" {
+		t.Fatalf("expected 'hello world', got %q", string(assembled))
 	}
 }

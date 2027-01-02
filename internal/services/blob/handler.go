@@ -1,12 +1,13 @@
 package blob
 
 import (
+	"crypto/md5"
+	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,9 +31,30 @@ type Blob struct {
 	Content    []byte            `json:"content"`
 }
 
+// Option configures a Blob Storage data-plane Handler.
+type Option func(*Handler)
+
+// WithDisableSharedKeyAuth disables SharedKey signature checks on ARM-backed accounts.
+func WithDisableSharedKeyAuth(disabled bool) Option {
+	return func(h *Handler) {
+		h.disableSharedKeyAuth = disabled
+	}
+}
+
+// WithKeyResolver overrides how ARM storage account keys are looked up.
+func WithKeyResolver(fn storageauth.KeyResolver) Option {
+	return func(h *Handler) {
+		if fn != nil {
+			h.keyResolver = fn
+		}
+	}
+}
+
 type Handler struct {
-	store  *store.Store
-	leases *leaseManager
+	store                *store.Store
+	leases               *leaseManager
+	disableSharedKeyAuth bool
+	keyResolver          storageauth.KeyResolver
 }
 
 func blobHTTPTime(v string) string {
@@ -59,8 +81,16 @@ func blobCreationTime(b Blob) string {
 	return blobLastModified(b)
 }
 
-func NewHandler(s *store.Store) *Handler {
-	return &Handler{store: s, leases: newLeaseManager()}
+func NewHandler(s *store.Store, opts ...Option) *Handler {
+	h := &Handler{
+		store:       s,
+		leases:      newLeaseManager(),
+		keyResolver: storageauth.StoreKeyResolver(s),
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 func (h *Handler) Register(r chi.Router) {
@@ -70,7 +100,8 @@ func (h *Handler) Register(r chi.Router) {
 		r.Head("/", h.blobAccountRoot)
 		r.Route("/{containerName}", func(r chi.Router) {
 			r.Put("/", h.CreateContainer)
-			r.Get("/", h.ListBlobs)
+			r.Get("/", h.GetContainerOrListBlobs)
+			r.Head("/", h.HeadContainer)
 			r.Delete("/", h.DeleteContainer)
 			// Blob names in Azure may contain forward slashes (e.g.
 			// "env:/prod/terraform.tfstate"), so the blob segment must be a
@@ -88,35 +119,19 @@ func (h *Handler) Register(r chi.Router) {
 	})
 }
 
-// envDisableSharedKeyAuth, when set to a truthy value (1, true, yes, on),
-// causes the blob data-plane SharedKey middleware to skip signature
-// verification entirely. This is intended for tutorials, smoke tests, and
-// other dev workflows where issuing a fully SharedKey-signed request from a
-// shell script would add disproportionate friction. It must NOT be enabled
-// in any environment that pretends to model production.
-const envDisableSharedKeyAuth = "MINIBLUE_DISABLE_SHAREDKEY_AUTH"
-
-func sharedKeyAuthDisabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(envDisableSharedKeyAuth))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
 func (h *Handler) blobSharedKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if sharedKeyAuthDisabled() {
+		if h.disableSharedKeyAuth || r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
 			return
 		}
 		account := chi.URLParam(r, "accountName")
-		k1, k2, hasKeys := storageauth.AccountKeyBytes(h.store, account)
-		if !hasKeys {
-			next.ServeHTTP(w, r)
+		k1, k2, hasKeys, err := h.keyResolver(account)
+		if err != nil {
+			writeBlobInternalError(w, err)
 			return
 		}
-		if r.Method == http.MethodOptions {
+		if !hasKeys {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -134,6 +149,7 @@ func writeBlobAuthFailure(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("x-ms-request-id", reqID)
 	w.WriteHeader(http.StatusForbidden)
 	msg := "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature."
+	// Status and headers are already committed.
 	_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="utf-8" standalone="yes"?>`+
 		`<Error><Code>AuthenticationFailed</Code><Message>%s`+
 		`RequestId:%s`+
@@ -171,6 +187,7 @@ func (h *Handler) getBlobServiceProperties(w http.ResponseWriter, r *http.Reques
   <DefaultServiceVersion>2021-12-02</DefaultServiceVersion>
 </StorageServiceProperties>`
 	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
 	_, _ = w.Write([]byte(xmlBody))
 }
 
@@ -248,6 +265,7 @@ func (h *Handler) listContainersXML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
 	_, _ = w.Write([]byte(xml.Header))
 	_, _ = w.Write(out)
 }
@@ -272,26 +290,120 @@ func blobNameParam(r *http.Request) string {
 	return name
 }
 
+func (h *Handler) blobBlockPrefix(account, container, blob string) string {
+	return "blob:block:" + account + ":" + container + ":" + blob + ":"
+}
+
 func (h *Handler) CreateContainer(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	container := chi.URLParam(r, "containerName")
 
-	c := Container{
-		Name: container,
-		Properties: map[string]string{
-			"lastModified": time.Now().UTC().Format(time.RFC1123),
-			"etag":         fmt.Sprintf("\"0x%X\"", time.Now().UnixNano()),
-		},
+	ck := h.containerKey(account, container)
+	_, exists, err := h.store.Lookup(ck)
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
 	}
-	h.store.Set(h.containerKey(account, container), c)
+	if exists {
+		writeBlobError(w, http.StatusConflict, "ContainerAlreadyExists", "The specified container already exists.")
+		return
+	}
+
+	now := time.Now().UTC()
+	props := map[string]string{
+		"lastModified": now.Format(http.TimeFormat),
+		"etag":         fmt.Sprintf("\"0x%X\"", now.UnixNano()),
+	}
+	for name, vals := range r.Header {
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "x-ms-meta-") && len(vals) > 0 {
+			props[lower] = vals[0]
+		}
+	}
+	c := Container{
+		Name:       container,
+		Properties: props,
+	}
+	if err := h.store.Set(ck, c); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+
+	h.setBlobResponseHeaders(w, r)
+	w.Header().Set("ETag", props["etag"])
+	w.Header().Set("Last-Modified", props["lastModified"])
+	w.Header().Set("x-ms-request-id", uuid.New().String())
+	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusCreated)
+}
+
+func (h *Handler) GetContainerOrListBlobs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("restype") == "container" && q.Get("comp") == "" {
+		h.getContainerProperties(w, r)
+		return
+	}
+	h.ListBlobs(w, r)
+}
+
+func (h *Handler) HeadContainer(w http.ResponseWriter, r *http.Request) {
+	h.getContainerProperties(w, r)
+}
+
+func (h *Handler) getContainerProperties(w http.ResponseWriter, r *http.Request) {
+	account := chi.URLParam(r, "accountName")
+	container := chi.URLParam(r, "containerName")
+
+	c, ok, err := store.GetAs[Container](h.store, h.containerKey(account, container))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !ok {
+		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
+		return
+	}
+
+	h.setBlobResponseHeaders(w, r)
+	w.Header().Set("ETag", c.Properties["etag"])
+	w.Header().Set("Last-Modified", blobHTTPTime(c.Properties["lastModified"]))
+	w.Header().Set("x-ms-lease-status", "unlocked")
+	w.Header().Set("x-ms-lease-state", "available")
+	w.Header().Set("x-ms-has-immutability-policy", "false")
+	w.Header().Set("x-ms-has-legal-hold", "false")
+	w.Header().Set("x-ms-request-id", uuid.New().String())
+	for k, v := range c.Properties {
+		if strings.HasPrefix(k, "x-ms-meta-") {
+			w.Header().Set(k, v)
+		}
+	}
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusOK)
 }
 
 func (h *Handler) DeleteContainer(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	container := chi.URLParam(r, "containerName")
-	h.store.Delete(h.containerKey(account, container))
-	h.store.DeleteByPrefix("blob:blob:" + account + ":" + container + ":")
+	deleted, err := h.store.Remove(h.containerKey(account, container))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !deleted {
+		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
+		return
+	}
+	if _, err := h.store.RemoveByPrefix("blob:blob:" + account + ":" + container + ":"); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if _, err := h.store.RemoveByPrefix("blob:block:" + account + ":" + container + ":"); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	h.setBlobResponseHeaders(w, r)
+	w.Header().Set("x-ms-request-id", uuid.New().String())
+	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -337,6 +449,10 @@ type blobPropsXML struct {
 func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "accountName")
 	container := chi.URLParam(r, "containerName")
+	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
+		return
+	}
 	prefix := "blob:blob:" + account + ":" + container + ":"
 	items := h.store.ListByPrefix(prefix)
 
@@ -346,7 +462,7 @@ func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 	delimiter := q.Get("delimiter")
 	maxResults := 0
 	if v := q.Get("maxresults"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			maxResults = n
 		}
 	}
@@ -362,6 +478,9 @@ func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if reqPrefix != "" && !strings.HasPrefix(b.Name, reqPrefix) {
+			continue
+		}
+		if marker != "" && b.Name < marker {
 			continue
 		}
 		blobs = append(blobs, b)
@@ -389,23 +508,31 @@ func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	seenPrefixes := map[string]bool{}
+	count := 0
 	for _, b := range blobs {
 		if delimiter != "" {
 			remaining := strings.TrimPrefix(b.Name, reqPrefix)
 			if idx := strings.Index(remaining, delimiter); idx >= 0 {
 				prefixName := reqPrefix + remaining[:idx+len(delimiter)]
 				if !seenPrefixes[prefixName] {
+					if maxResults > 0 && count >= maxResults {
+						res.NextMarker = b.Name
+						break
+					}
 					res.Blobs.Prefixes = append(res.Blobs.Prefixes, blobPrefixXML{Name: prefixName})
 					seenPrefixes[prefixName] = true
+					count++
 				}
 				continue
 			}
 		}
 
-		lastModified := b.Properties["lastModified"]
-		if lastModified == "" {
-			lastModified = time.Now().UTC().Format(http.TimeFormat)
+		if maxResults > 0 && count >= maxResults {
+			res.NextMarker = b.Name
+			break
 		}
+
+		lastModified := blobLastModified(b)
 		etag := b.Properties["etag"]
 		ct := b.Properties["contentType"]
 		if ct == "" {
@@ -438,6 +565,7 @@ func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 				LeaseState:    leaseState,
 			},
 		})
+		count++
 	}
 
 	h.setBlobResponseHeaders(w, r)
@@ -450,6 +578,7 @@ func (h *Handler) ListBlobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
 	_, _ = w.Write([]byte(xml.Header))
 	_, _ = w.Write(out)
 }
@@ -469,6 +598,17 @@ func (h *Handler) UploadBlob(w http.ResponseWriter, r *http.Request) {
 	case "properties":
 		h.setBlobProperties(w, r, account, container, blobName)
 		return
+	case "block":
+		h.stageBlock(w, r, account, container, blobName)
+		return
+	case "blocklist":
+		h.commitBlockList(w, r, account, container, blobName)
+		return
+	}
+
+	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
+		return
 	}
 
 	// Enforce existing lease for Put Blob (overwrite of a leased blob).
@@ -482,7 +622,15 @@ func (h *Handler) UploadBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, _ := io.ReadAll(r.Body)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeBlobError(w, http.StatusBadRequest, "InvalidInput", "Failed to read request body.")
+		return
+	}
+	h.writeBlobObject(w, r, account, container, blobName, data)
+}
+
+func (h *Handler) writeBlobObject(w http.ResponseWriter, r *http.Request, account, container, blobName string, data []byte) {
 	// Per Put Blob spec, x-ms-blob-content-type takes precedence over
 	// the request's Content-Type header for the stored blob's content type.
 	ct := r.Header.Get("x-ms-blob-content-type")
@@ -494,6 +642,9 @@ func (h *Handler) UploadBlob(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	httpTime := now.Format(http.TimeFormat)
+	sum := md5.Sum(data)
+	computedMD5 := base64.StdEncoding.EncodeToString(sum[:])
+
 	b := Blob{
 		Name: blobName,
 		Properties: map[string]string{
@@ -502,6 +653,7 @@ func (h *Handler) UploadBlob(w http.ResponseWriter, r *http.Request) {
 			"contentLength": fmt.Sprintf("%d", len(data)),
 			"contentType":   ct,
 			"etag":          fmt.Sprintf("\"0x%X\"", now.UnixNano()),
+			"contentMD5":    computedMD5,
 		},
 		Content: data,
 	}
@@ -530,11 +682,101 @@ func (h *Handler) UploadBlob(w http.ResponseWriter, r *http.Request) {
 			b.Properties[lower] = vals[0]
 		}
 	}
-	h.store.Set(h.blobKey(account, container, blobName), b)
+	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	h.setBlobResponseHeaders(w, r)
 	w.Header().Set("ETag", b.Properties["etag"])
 	w.Header().Set("Last-Modified", b.Properties["lastModified"])
+	w.Header().Set("Content-MD5", b.Properties["contentMD5"])
 	w.Header().Set("x-ms-request-id", uuid.New().String())
+	w.Header().Set("x-ms-request-server-encrypted", "true")
+	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusCreated)
+}
+
+func (h *Handler) stageBlock(w http.ResponseWriter, r *http.Request, account, container, blobName string) {
+	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
+		return
+	}
+	blockID := r.URL.Query().Get("blockid")
+	if blockID == "" {
+		writeBlobError(w, http.StatusBadRequest, "MissingRequiredQueryParameter", "A query parameter that's mandatory for this request is not specified.")
+		return
+	}
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeBlobError(w, http.StatusBadRequest, "InvalidInput", "Failed to read request body.")
+		return
+	}
+	sum := md5.Sum(data)
+	if err := h.store.Set(h.blobBlockPrefix(account, container, blobName)+blockID, base64.StdEncoding.EncodeToString(data)); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+
+	h.setBlobResponseHeaders(w, r)
+	w.Header().Set("Content-MD5", base64.StdEncoding.EncodeToString(sum[:]))
+	w.Header().Set("x-ms-request-id", uuid.New().String())
+	w.Header().Set("x-ms-request-server-encrypted", "true")
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusCreated)
+}
+
+type blockListEntry struct {
+	XMLName xml.Name
+	ID      string `xml:",chardata"`
+}
+
+type blockListXML struct {
+	Entries []blockListEntry `xml:",any"`
+}
+
+func (h *Handler) commitBlockList(w http.ResponseWriter, r *http.Request, account, container, blobName string) {
+	if _, exists := h.store.Get(h.containerKey(account, container)); !exists {
+		writeBlobError(w, http.StatusNotFound, "ContainerNotFound", "The specified container does not exist.")
+		return
+	}
+	if status, code, msg, ok := h.leases.checkAccess(account, container, blobName, r.Header.Get("x-ms-lease-id")); !ok {
+		writeBlobLeaseError(w, status, code, msg)
+		return
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeBlobError(w, http.StatusBadRequest, "InvalidInput", "Failed to read request body.")
+		return
+	}
+	var list blockListXML
+	if err := xml.Unmarshal(raw, &list); err != nil {
+		writeBlobError(w, http.StatusBadRequest, "InvalidXmlDocument", "XML specified is not syntactically valid.")
+		return
+	}
+	var assembled []byte
+	prefix := h.blobBlockPrefix(account, container, blobName)
+	for _, e := range list.Entries {
+		enc, ok, err := store.GetAs[string](h.store, prefix+e.ID)
+		if err != nil {
+			writeBlobInternalError(w, err)
+			return
+		}
+		if !ok {
+			writeBlobError(w, http.StatusBadRequest, "InvalidBlockList", "The specified block list is invalid.")
+			return
+		}
+		chunk, err := base64.StdEncoding.DecodeString(enc)
+		if err != nil {
+			writeBlobInternalError(w, err)
+			return
+		}
+		assembled = append(assembled, chunk...)
+	}
+	if _, err := h.store.RemoveByPrefix(prefix); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	h.writeBlobObject(w, r, account, container, blobName, assembled)
 }
 
 func parseCopySource(source string) (account, container, blobName string, ok bool) {
@@ -595,7 +837,10 @@ func (h *Handler) copyBlob(w http.ResponseWriter, r *http.Request, account, cont
 		Properties: props,
 		Content:    append([]byte(nil), src.Content...),
 	}
-	h.store.Set(h.blobKey(account, container, blobName), b)
+	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
 
 	h.setBlobResponseHeaders(w, r)
 	w.Header().Set("ETag", b.Properties["etag"])
@@ -641,7 +886,10 @@ func (h *Handler) setBlobMetadata(w http.ResponseWriter, r *http.Request, accoun
 	now := time.Now()
 	b.Properties["lastModified"] = now.UTC().Format(time.RFC1123)
 	b.Properties["etag"] = fmt.Sprintf("\"0x%X\"", now.UnixNano())
-	h.store.Set(h.blobKey(account, container, blobName), b)
+	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
 
 	h.setBlobResponseHeaders(w, r)
 	w.Header().Set("ETag", b.Properties["etag"])
@@ -687,7 +935,10 @@ func (h *Handler) setBlobProperties(w http.ResponseWriter, r *http.Request, acco
 	now := time.Now()
 	b.Properties["lastModified"] = now.UTC().Format(time.RFC1123)
 	b.Properties["etag"] = fmt.Sprintf("\"0x%X\"", now.UnixNano())
-	h.store.Set(h.blobKey(account, container, blobName), b)
+	if err := h.store.Set(h.blobKey(account, container, blobName), b); err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
 
 	h.setBlobResponseHeaders(w, r)
 	w.Header().Set("ETag", b.Properties["etag"])
@@ -748,18 +999,52 @@ func (h *Handler) applyContentHeaders(w http.ResponseWriter, b Blob) {
 // well-behaved clients (Go's net/http, curl, …) to hang forever waiting for
 // the body. See https://github.com/lonegunmanb/miniblue/issues for the
 // Terraform azurerm backend reproduction.
-func writeBlobNotFound(w http.ResponseWriter) {
-	const body = `<?xml version="1.0" encoding="utf-8"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>`
+func writeBlobError(w http.ResponseWriter, status int, code, message string) {
+	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Error><Code>%s</Code><Message>%s</Message></Error>`, code, message)
 	w.Header().Set("Content-Type", "application/xml")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.Header().Set("x-ms-error-code", "BlobNotFound")
+	w.Header().Set("x-ms-error-code", code)
 	w.Header().Set("x-ms-request-id", uuid.New().String())
-	w.WriteHeader(http.StatusNotFound)
+	w.WriteHeader(status)
+	// Status and headers are already committed.
 	_, _ = w.Write([]byte(body))
+}
+
+func writeBlobNotFound(w http.ResponseWriter) {
+	writeBlobError(w, http.StatusNotFound, "BlobNotFound", "The specified blob does not exist.")
 }
 
 func writeBlobInternalError(w http.ResponseWriter, err error) {
 	writeBlobLeaseError(w, http.StatusInternalServerError, "InternalError", err.Error())
+}
+
+// parseByteRange parses an Azure "x-ms-range" or HTTP "Range" header of the
+// form "bytes=start-end" or "bytes=start-".
+func parseByteRange(hdr string, total int64) (start, end int64, ok bool) {
+	hdr = strings.TrimSpace(hdr)
+	if !strings.HasPrefix(strings.ToLower(hdr), "bytes=") {
+		return 0, 0, false
+	}
+	spec := strings.TrimSpace(hdr[len("bytes="):])
+	parts := strings.SplitN(spec, "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	s, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+	if err != nil || s < 0 {
+		return 0, 0, false
+	}
+	if strings.TrimSpace(parts[1]) == "" {
+		return s, total - 1, true
+	}
+	e, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+	if err != nil || e < s {
+		return 0, 0, false
+	}
+	if e >= total {
+		e = total - 1
+	}
+	return s, e, true
 }
 
 func (h *Handler) DownloadBlob(w http.ResponseWriter, r *http.Request) {
@@ -776,17 +1061,44 @@ func (h *Handler) DownloadBlob(w http.ResponseWriter, r *http.Request) {
 		writeBlobNotFound(w)
 		return
 	}
+
+	h.setBlobResponseHeaders(w, r)
 	w.Header().Set("Content-Type", b.Properties["contentType"])
-	w.Header().Set("Content-Length", b.Properties["contentLength"])
 	w.Header().Set("ETag", b.Properties["etag"])
 	w.Header().Set("Last-Modified", blobLastModified(b))
 	w.Header().Set("x-ms-creation-time", blobCreationTime(b))
 	w.Header().Set("x-ms-blob-type", "BlockBlob")
+	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("x-ms-request-id", uuid.New().String())
 	h.applyLeaseHeaders(w, account, container, blobName)
 	h.applyMetaHeaders(w, b)
 	h.applyContentHeaders(w, b)
-	w.Write(b.Content)
+
+	rangeHdr := r.Header.Get("x-ms-range")
+	if rangeHdr == "" {
+		rangeHdr = r.Header.Get("Range")
+	}
+	total := int64(len(b.Content))
+	if rangeHdr != "" && total > 0 {
+		start, end, valid := parseByteRange(rangeHdr, total)
+		if !valid || start >= total {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
+			writeBlobError(w, http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "The range specified is invalid for the current size of the resource.")
+			return
+		}
+		slice := b.Content[start : end+1]
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, total))
+		w.Header().Set("Content-Length", strconv.Itoa(len(slice)))
+		w.WriteHeader(http.StatusPartialContent)
+		// Status and headers are already committed.
+		_, _ = w.Write(slice)
+		return
+	}
+
+	w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+	w.WriteHeader(http.StatusOK)
+	// Status and headers are already committed.
+	_, _ = w.Write(b.Content)
 }
 
 // HeadBlob implements Get Blob Properties (HEAD on the blob). The Terraform
@@ -806,12 +1118,14 @@ func (h *Handler) HeadBlob(w http.ResponseWriter, r *http.Request) {
 		writeBlobNotFound(w)
 		return
 	}
+	h.setBlobResponseHeaders(w, r)
 	w.Header().Set("Content-Type", b.Properties["contentType"])
 	w.Header().Set("Content-Length", b.Properties["contentLength"])
 	w.Header().Set("ETag", b.Properties["etag"])
 	w.Header().Set("Last-Modified", blobLastModified(b))
 	w.Header().Set("x-ms-creation-time", blobCreationTime(b))
 	w.Header().Set("x-ms-blob-type", "BlockBlob")
+	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("x-ms-request-id", uuid.New().String())
 	w.Header().Set("Connection", "close")
 	h.applyLeaseHeaders(w, account, container, blobName)
@@ -829,6 +1143,17 @@ func (h *Handler) DeleteBlob(w http.ResponseWriter, r *http.Request) {
 		writeBlobLeaseError(w, status, code, msg)
 		return
 	}
-	h.store.Delete(h.blobKey(account, container, blobName))
+	deleted, err := h.store.Remove(h.blobKey(account, container, blobName))
+	if err != nil {
+		writeBlobInternalError(w, err)
+		return
+	}
+	if !deleted {
+		writeBlobNotFound(w)
+		return
+	}
+	h.setBlobResponseHeaders(w, r)
+	w.Header().Set("x-ms-request-id", uuid.New().String())
+	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusAccepted)
 }

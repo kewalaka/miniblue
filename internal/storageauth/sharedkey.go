@@ -246,3 +246,113 @@ func buildCanonicalizedResource(accountName string, u *url.URL) (string, error) 
 	}
 	return b.String(), nil
 }
+
+// VerifyTableSharedKey checks Authorization against any of the supplied account
+// keys using the Azure Table Storage SharedKey and SharedKeyLite formats.
+func VerifyTableSharedKey(r *http.Request, accountName string, keys ...[]byte) bool {
+	authz := r.Header.Get("Authorization")
+	if authz == "" {
+		return false
+	}
+	var cred string
+	var lite bool
+	switch {
+	case strings.HasPrefix(authz, "SharedKey "):
+		cred = authz[len("SharedKey "):]
+	case strings.HasPrefix(authz, "SharedKeyLite "):
+		cred = authz[len("SharedKeyLite "):]
+		lite = true
+	default:
+		return false
+	}
+
+	i := strings.LastIndex(cred, ":")
+	if i <= 0 || i == len(cred)-1 {
+		return false
+	}
+	if cred[:i] != accountName {
+		return false
+	}
+	wantSig, err := base64.StdEncoding.DecodeString(cred[i+1:])
+	if err != nil {
+		return false
+	}
+
+	for _, res := range buildTableCanonicalizedResources(accountName, r.URL) {
+		msg := buildTableStringToSign(r, res, lite)
+		for _, k := range keys {
+			if len(k) > 0 && matchHMAC(wantSig, []byte(msg), k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SignTableSharedKey sets Authorization using Azure Table Storage SharedKey or
+// SharedKeyLite signing (for tests and tooling).
+func SignTableSharedKey(r *http.Request, accountName string, key []byte, lite bool) error {
+	res := buildTableCanonicalizedResource(accountName, r.URL.EscapedPath(), r.URL)
+	s := buildTableStringToSign(r, res, lite)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(s))
+	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	scheme := "SharedKey"
+	if lite {
+		scheme = "SharedKeyLite"
+	}
+	r.Header.Set("Authorization", fmt.Sprintf("%s %s:%s", scheme, accountName, sig))
+	return nil
+}
+
+func buildTableStringToSign(r *http.Request, canonicalRes string, lite bool) string {
+	dateField := r.Header.Get("x-ms-date")
+	if dateField == "" {
+		dateField = r.Header.Get("Date")
+	}
+	var b strings.Builder
+	if lite {
+		writeField(&b, dateField)
+		b.WriteString(canonicalRes)
+		return b.String()
+	}
+	b.WriteString(strings.ToUpper(r.Method))
+	b.WriteByte('\n')
+	writeField(&b, r.Header.Get("Content-Md5"))
+	writeField(&b, r.Header.Get("Content-Type"))
+	writeField(&b, dateField)
+	b.WriteString(canonicalRes)
+	return b.String()
+}
+
+func buildTableCanonicalizedResources(accountName string, u *url.URL) []string {
+	ep := u.EscapedPath()
+	if ep == "" {
+		ep = "/"
+	}
+	res := []string{buildTableCanonicalizedResource(accountName, ep, u)}
+	prefix := "/table/" + accountName
+	if strings.HasPrefix(ep, prefix) {
+		rest := ep[len(prefix):]
+		if rest == "" {
+			rest = "/"
+		}
+		alt := buildTableCanonicalizedResource(accountName, rest, u)
+		if alt != res[0] {
+			res = append(res, alt)
+		}
+	}
+	return res
+}
+
+func buildTableCanonicalizedResource(accountName, escapedPath string, u *url.URL) string {
+	var b strings.Builder
+	b.WriteByte('/')
+	b.WriteString(accountName)
+	b.WriteString(escapedPath)
+	if comp := u.Query().Get("comp"); comp != "" {
+		b.WriteString("?comp=")
+		b.WriteString(comp)
+	}
+	return b.String()
+}

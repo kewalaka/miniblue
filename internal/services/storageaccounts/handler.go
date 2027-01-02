@@ -83,8 +83,14 @@ func (h *Handler) CreateOrUpdateStorageAccount(w http.ResponseWriter, r *http.Re
 	json.NewDecoder(r.Body).Decode(&input)
 
 	acct := h.buildStorageAccountResponse(sub, rg, name, input)
-	h.store.Set(h.storageAccountKey(sub, rg, name), acct)
-	storageauth.PersistSharedKeyContext(h.store, sub, rg, name)
+	if err := h.store.Set(h.storageAccountKey(sub, rg, name), acct); err != nil {
+		azerr.WriteError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		return
+	}
+	if err := storageauth.PersistSharedKeyContext(h.store, sub, rg, name); err != nil {
+		azerr.WriteError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		return
+	}
 
 	// Azure ARM and the azurerm Terraform provider expect 200 OK for PUT create/update,
 	// not 201 Created (the Go SDK rejects 201 for this operation).
@@ -119,7 +125,10 @@ func (h *Handler) DeleteStorageAccount(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	storageauth.DeleteSharedKeyContext(h.store, name)
+	if err := storageauth.DeleteSharedKeyContext(h.store, name); err != nil {
+		azerr.WriteError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		return
+	}
 	// Drop the account's ARM sub-resources so a recreated account starts clean.
 	for _, kind := range []string{"armcontainer", "managementpolicy", "svcprops"} {
 		h.store.DeleteByPrefix("blob:" + kind + ":" + sub + ":" + rg + ":" + name + ":")

@@ -1,8 +1,8 @@
 # App Configuration
 
-> Engine fit: hooks plus engine gaps for the ARM types; data plane bespoke. miniblue today: hand-written service `internal/services/appconfig` (chi, no engine). Suggested wave: wave 4 (appconfig ARM, [ADR-0007](../adr/0007-migration-strategy.md)); SPIKE rank 9 ([SPIKE](../SPIKE.md)).
+> Engine fit: hooks for the ARM types; HTTP data plane in `internal/providers/appconfig` ([ADR-0007](../adr/0007-clean-slate-cutover-and-module-kinds.md), [PLAN](../PLAN.md) Phase 1.4).
 
-Real latest stable api-version is 2024-06-01 for the management plane (spec listing, confirmed). Per [ADR-0006](../adr/0006-sync-lro-and-errors.md), the engine is synchronous only. Real PUT, PATCH, DELETE, and purge are long-running operations, but the engine answers 200, 201, or 204 with `provisioningState` set to `Succeeded` and never sends `Azure-AsyncOperation`. SDK pollers accept that. Scenarios below assert the synchronous shape.
+Real latest stable api-version is 2024-06-01 for the management plane (spec listing, confirmed). Per [ADR-0006](../adr/0006-synchronous-operations-and-error-taxonomy.md), the engine is synchronous only. Real PUT, PATCH, DELETE, and purge are long-running operations, but the engine answers 200, 201, or 204 with `provisioningState` set to `Succeeded` and never sends `Azure-AsyncOperation`. SDK pollers accept that. Scenarios below assert the synchronous shape.
 
 ## Types
 
@@ -69,7 +69,7 @@ Ordered by value.
 | G1-T18 | Create a replica on a Standard store | `PUT .../{n}/replicas/{r}` returns 201; `type` `Microsoft.AppConfiguration/configurationStores/replicas`; `properties.endpoint` `https://{n}-{r}.azconfig.io`; `provisioningState` `Succeeded` | T2 | Endpoint shape `(verify)`. Spec returns 200 or 201, long-running. |
 | G1-T19 | Create a replica on a Free or Developer store | returns 400 `InvalidRequest` with a message that geo-replication is unsupported for those SKUs | T2 | Code and message `(verify)`. Developer SKU `(verify)`. |
 | G1-T20 | Replica name with non-alphanumeric characters | returns 400 | T1/T2 | Spec has no name pattern for replicas; the rule `^[a-zA-Z0-9]*$` is `(verify)`. Use `CheckName` in `Validate`. |
-| G1-T21 | GET, DELETE, and list a replica; unknown replica; missing parent store | GET returns 200; DELETE returns 200 or 204 then GET returns 404; list returns 200; unknown replica returns 404 `ResourceNotFound`; missing store returns 404 `ParentResourceNotFound` | T1/T2 | Parent and RG existence are engine built-ins ([ADR-0007](../adr/0007-migration-strategy.md)). Real code for a missing store `(verify)`. |
+| G1-T21 | GET, DELETE, and list a replica; unknown replica; missing parent store | GET returns 200; DELETE returns 200 or 204 then GET returns 404; list returns 200; unknown replica returns 404 `ResourceNotFound`; missing store returns 404 `ParentResourceNotFound` | T1/T2 | Parent and RG existence are engine built-ins ([ADR-0003](../adr/0003-engine-phases-and-hooks.md)). Real code for a missing store `(verify)`. |
 
 ### snapshots
 
@@ -87,14 +87,14 @@ Ordered by value.
 
 | ID | Behaviour (real Azure) | Expect | Tier | Notes |
 |---|---|---|---|---|
-| G1-N1 | Store name rules (new) | `PUT` with a name shorter than 5, longer than 50, or outside `^[a-zA-Z0-9_-]*$` returns 400 | T1/T2 | Spec pattern and length confirmed. `CheckName` returns `InvalidResourceName` ([ADR-0003](../adr/0003-pipeline-phases-and-hooks.md)); the real code is `(verify)`. Names are globally unique because the endpoint is a public host; a cross-subscription clash is not emulable `(verify)`. |
+| G1-N1 | Store name rules (new) | `PUT` with a name shorter than 5, longer than 50, or outside `^[a-zA-Z0-9_-]*$` returns 400 | T1/T2 | Spec pattern and length confirmed. `CheckName` returns `InvalidResourceName` ([ADR-0003](../adr/0003-engine-phases-and-hooks.md)); the real code is `(verify)`. Names are globally unique because the endpoint is a public host; a cross-subscription clash is not emulable `(verify)`. |
 | G1-N2 | Provider-level name check (new) | `POST /subscriptions/{s}/providers/Microsoft.AppConfiguration/checkNameAvailability` body `{name, type}` with `type` `Microsoft.AppConfiguration/configurationStores` returns 200 `{nameAvailable, reason, message}`; also under `locations/{loc}/checkNameAvailability` | T2 | Chi route, not an engine type. Shape confirmed against the spec; `reason` values `(verify)`. |
 | G1-N3 | ARM key-values (new) | `PUT .../{n}/keyValues/{key}` with `properties.value`, `contentType`, `tags` returns 200; `GET`, `DELETE` round-trip | T2 | Present in the 2024-06-01 spec (PUT returns 200 only). Name encoding `key$label` `(verify)`. Parent store required. |
 | G1-N4 | Recover a soft-deleted store (new) | `PUT` with `properties.createMode` `Recover` for a soft-deleted name returns 200 or 201 and the entry leaves `deletedConfigurationStores`; `createMode` `Default` on a soft-deleted name returns a conflict | T2 | `Recover` and `Default` enum confirmed. Conflict code `(verify)`. |
 
 ### Data plane (bespoke)
 
-Host-routed (`{name}.azconfig.io`) and path-routed (`/appconfig/{store}/...`). Tier T2 only; data planes never migrate ([ADR-0007](../adr/0007-migration-strategy.md)). Collections use `items` and `@nextLink`, not `value` `(verify)`.
+Host-routed (`{name}.azconfig.io`) and path-routed (`/appconfig/{store}/...`). Tier T2 only; data planes stay outside the ARM engine ([ADR-0007](../adr/0007-clean-slate-cutover-and-module-kinds.md)). Collections use `items` and `@nextLink`, not `value` `(verify)`.
 
 | ID | Behaviour (real Azure) | Expect | Tier | Notes |
 |---|---|---|---|---|

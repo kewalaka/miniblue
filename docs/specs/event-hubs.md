@@ -1,6 +1,6 @@
 # Event Hubs
 
-> Engine fit is hooks for `namespaces`, passthrough child for `eventhubs` and `authorizationRules` with a POST action for keys, passthrough singleton for `networkRuleSets/default`, and bespoke for the AMQP and Kafka data planes (out of scope). miniblue today has no `internal/services` package and no registration for `Microsoft.EventHub`. Suggested wave is new types after G2 ([SPIKE](../SPIKE.md) rank 5).
+> Engine fit is hooks for `namespaces`, passthrough child for `eventhubs` and `authorizationRules` with a POST action for keys, passthrough singleton for `networkRuleSets/default`, and out-of-scope AMQP/Kafka data planes ([PLAN](../PLAN.md) Phase 5.2).
 
 The data plane is out of scope. miniblue provides no AMQP listener, no Kafka endpoint, and no message storage. The `serviceBusEndpoint` string is derived and does not resolve. The control plane is enough for azurerm, azapi and Bicep to plan, apply and destroy.
 
@@ -49,7 +49,7 @@ In the spec, namespace `PUT` returns 200, 201 or 202 (LRO), eventhub `PUT` retur
 |---|---|---|---|---|
 | G2-T56 | Terraform creates and destroys an event hub with both providers. | `azurerm_eventhub` and an `azapi_resource` of `Microsoft.EventHub/namespaces/eventhubs` apply then destroy both succeed. | T3 | Needs `partitionCount` and `messageRetentionInDays` (spec 1 to 7, `(verify)`) round-tripped, plus server-set `partitionIds`, `status`, `createdAt` and `updatedAt`. The spec lists only 200 for the eventhub `PUT`, while the engine returns 201 on create (ADR-0006). Clients accept both (verify with the pinned azurerm version). |
 | G2-T57 | `az eventhubs eventhub` works end to end. | `create` creates the hub; `show` returns 200; `list` contains every hub in the namespace; `delete` removes it so `list` no longer has it. | T2/T4 | The REST equivalent is `PUT`, `GET`, `GET {p}/namespaces/{n}/eventhubs`, and `DELETE` returning 200 then 204 on repeat. No data-plane call is involved. |
-| G2-T62 | Eventhub operations under a namespace that does not exist fail with not found. | `PUT {p}/namespaces/{n}/eventhubs/{h}` with no namespace returns 404 `ParentResourceNotFound`; `GET` of a missing hub in an existing namespace returns 404 `ResourceNotFound`. | T1/T2 | Asserted codes are the generic ARM ones from the engine ([ADR-0003](../adr/0003-pipeline-phases-and-hooks.md)). Real Event Hubs may answer `ResourceNotFound` for a missing namespace `(verify)`. azurerm treats any 404 as absent, so assert 404 and accept either code if real-Azure parity matters. Per-service not-found codes are not asserted. |
+| G2-T62 | Eventhub operations under a namespace that does not exist fail with not found. | `PUT {p}/namespaces/{n}/eventhubs/{h}` with no namespace returns 404 `ParentResourceNotFound`; `GET` of a missing hub in an existing namespace returns 404 `ResourceNotFound`. | T1/T2 | Asserted codes are the generic ARM ones from the engine ([ADR-0003](../adr/0003-engine-phases-and-hooks.md)). Real Event Hubs may answer `ResourceNotFound` for a missing namespace `(verify)`. azurerm treats any 404 as absent, so assert 404 and accept either code if real-Azure parity matters. Per-service not-found codes are not asserted. |
 
 ### networkRuleSets and authorizationRules
 

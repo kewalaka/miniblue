@@ -191,7 +191,7 @@ All resources are removed from miniblue. Since miniblue uses in-memory storage, 
 
 ## Using the azapi provider
 
-Resource types served by the [ARM engine](../architecture/arm-engine.md) (currently `Microsoft.Authorization/policyDefinitions@2023-04-01` at subscription scope) work with the `Azure/azapi` provider. The settings differ from azurerm:
+Resource types served by the [ARM engine](../architecture/overview.md), such as `Microsoft.Authorization/policyDefinitions@2023-04-01`, work with the `Azure/azapi` provider. The settings differ from azurerm:
 
 ```hcl
 terraform {

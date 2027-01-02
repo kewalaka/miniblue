@@ -15,7 +15,7 @@ Codes and statuses not marked `(verify)` come from the ARM contract as understoo
 | Tier | T1 conformance (armtest row, generic), T2 per-resource httptest in `tests/`, T3 Terraform acceptance, T4 client smoke (SDK, `az`) |
 | Notes | armtest check name (ADR-0005), PLAN row, miniblue status. `file:line` is cited only where checked in the worktree |
 
-Related: [ADR-0003 pipeline](../adr/0003-pipeline-phases-and-hooks.md), [ADR-0005 conformance suite](../adr/0005-type-metadata-and-conformance.md), [ADR-0006 sync and errors](../adr/0006-sync-lro-and-errors.md), [PLAN](../PLAN.md).
+Related: [ADR-0003 engine phases](../adr/0003-engine-phases-and-hooks.md), [ADR-0005 conformance suite](../adr/0005-type-metadata-and-conformance-suite.md), [ADR-0006 sync and errors](../adr/0006-synchronous-operations-and-error-taxonomy.md), [PLAN](../PLAN.md).
 
 ## armtest additions beyond ADR-0005
 
@@ -100,7 +100,7 @@ Rules from ADR-0003 and ADR-0006 apply to every row: `api-version` is always req
 
 ### Deployments
 
-Bespoke handler. Today it serves RG scope only (list, PUT, GET, and DELETE in `internal/services/deployments/handler.go:40-52`), synchronously, with no validate, cancel, export, HEAD, operations, or other scopes. Real PUT is asynchronous (accepted, then running, then terminal); the sync deviation returns the terminal state at once (ADR-0006). Sequencing is PLAN 3.1 and 3.2, plus the deployments wave (T5) in [SPIKE](../SPIKE.md).
+In-process ARM template deployment dispatcher ([ADR-0001](../adr/0001-single-arm-pipeline.md), [PLAN](../PLAN.md) Phase 1.2). Today it serves RG scope only (list, PUT, GET, and DELETE in `internal/services/deployments/handler.go:40-52`), synchronously, with no validate, cancel, export, HEAD, operations, or other scopes. Real PUT is asynchronous (accepted, then running, then terminal); the sync deviation returns the terminal state at once ([ADR-0006](../adr/0006-synchronous-operations-and-error-taxonomy.md)).
 
 | ID | Behaviour (real Azure) | Expect | Tier | Notes |
 |---|---|---|---|---|
@@ -149,5 +149,5 @@ Pattern, trust, and CI wiring for these rows are on [client suites](client-suite
 | ID | Reason |
 |---|---|
 | X22 | Opt-in long-running operations are out of scope because ADR-0006 makes the engine sync-only (no 202, no `Azure-AsyncOperation`, no `Location`). A future async type is gated on a client that fails without 202; none is known. The SDK smoke rows cover poller behaviour against sync responses |
-| X43 | What-if needs asynchronous deployments (real contract is 202 plus polling) and a diff engine. Out of scope per ADR-0006 and the deployments wave (T5) in [SPIKE](../SPIKE.md) |
+| X43 | What-if needs asynchronous deployments (real contract is 202 plus polling) and a diff engine. Out of scope per [ADR-0006](../adr/0006-synchronous-operations-and-error-taxonomy.md) |
 | X50 | Management groups are a service in their own right (root group, subscription placement, descendants). Belongs on a management-group page; only the generic parent-existence rule applies to this page |

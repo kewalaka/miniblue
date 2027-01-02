@@ -1,6 +1,6 @@
 # App Service
 
-> Engine fit: passthrough or hooks for serverfarms; bespoke for sites, config and Kudu (per type below). miniblue today: hand-written service `internal/services/sites` (chi, no engine). Suggested wave: sites stay bespoke unless gate G5 applies ([PLAN](../PLAN.md), [ADR-0007](../adr/0007-migration-strategy.md)); serverfarms and sub-scope list are SPIKE rank 14 ([SPIKE](../SPIKE.md)).
+> Engine fit: hooks for `serverfarms` and `sites` control plane ([ADR-0007](../adr/0007-clean-slate-cutover-and-module-kinds.md), [PLAN](../PLAN.md) Phase 5.2).
 
 Spec checked: `Microsoft.Web/AppService/stable/2025-05-01`. The directory listing also shows newer dated folders, so the real latest stable is `(verify)`. In that spec `PUT` on serverfarms, sites and slots returns 200 or 202 (long-running), never 201. See the pitfall on create status.
 

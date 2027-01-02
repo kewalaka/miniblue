@@ -4,7 +4,7 @@
 
 This page turns the design lessons about shared ARM helpers into decisions for miniblue's engine. It does three things: states each lesson with the real Azure behaviour behind it, restates the porting recipe and test skeleton in current ADR vocabulary, and cross-checks every lesson against the ADRs and the PLAN so the gaps are visible. It proposes amendments and PLAN rows; it edits neither.
 
-Authoritative sources: [ADR-0003 pipeline and hooks](../adr/0003-pipeline-phases-and-hooks.md), [ADR-0005 conformance](../adr/0005-type-metadata-and-conformance.md), [ADR-0006 sync and errors](../adr/0006-sync-lro-and-errors.md), [ADR-0007 migration](../adr/0007-migration-strategy.md), [PLAN](../PLAN.md). Scenarios that exercise these lessons are on [cross-cutting scenarios](cross-cutting.md).
+Authoritative sources: [ADR-0003 engine phases and hooks](../adr/0003-engine-phases-and-hooks.md), [ADR-0005 conformance](../adr/0005-type-metadata-and-conformance-suite.md), [ADR-0006 sync and errors](../adr/0006-synchronous-operations-and-error-taxonomy.md), [ADR-0007 module kinds](../adr/0007-clean-slate-cutover-and-module-kinds.md), [PLAN](../PLAN.md). Scenarios that exercise these lessons are on [cross-cutting scenarios](cross-cutting.md).
 
 Statements marked `(verify)` were not checked against the REST specs or provider source.
 
@@ -27,7 +27,7 @@ Constraints to confirm before asserting, all `(verify)`:
 | SQL server | 1 to 63 characters, lowercase letters, digits and hyphens, globally unique |
 | Service Bus namespace | 6 to 50 characters, letters, digits and hyphens, starts with a letter, globally unique |
 | Virtual network, subnet | 2 to 64 characters |
-| API Management service | per [Slice 2](../slices/02-apim-consumption.md) (`CheckName` with 1 to 50) |
+| API Management service | per [API Management provider notes](api-management-provider-notes.md) (`CheckName` with 1 to 50) |
 
 ### Id parsing
 

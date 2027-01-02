@@ -1,6 +1,6 @@
 # Event Grid
 
-> Engine fit: hooks for `topics`, `namespaces` and `systemTopics`; passthrough child for `eventSubscriptions` (plus a second, extension-scoped form); bespoke for the data plane and delivery. miniblue today: hand-written service `internal/services/eventgrid` (topics only, plus an accept-only publish route). Suggested wave: migration wave 2 ([PLAN](../PLAN.md) Phase 4, migrate-only, low value); `namespaces`, `systemTopics` and `eventSubscriptions` are new types after G2.
+> Engine fit: hooks for `topics`, `namespaces` and `systemTopics`; passthrough child for `eventSubscriptions` (plus an extension-scoped form); HTTP webhook delivery in `internal/providers/eventgrid` ([PLAN](../PLAN.md) Phase 1.4).
 
 Control plane and data plane are separate. The data plane section covers only publish and a minimal webhook delivery; push-delivery retries, dead-lettering and pull delivery are out of scope.
 

@@ -1,8 +1,8 @@
 # API Management
 
-> Engine fit: hooks for every Tier A type (`service`, `apis`, `operations`, `products`, `namedValues`, `backends`), passthrough for `products/apis`, engine-gap for the Tier B singletons and `listSecrets`. miniblue today: none (no `internal/services/apim`, no registration, no test, no Terraform fixture). Suggested wave: [Slice 2](../slices/02-apim-consumption.md) (PLAN 2.4 and 2.5) for Tier A; Tier B and the follow-on types after G2.
+> Engine fit: hooks for every Tier A type (`service`, `apis`, `operations`, `products`, `namedValues`, `backends`), passthrough for `products/apis`, engine-gap for the Tier B singletons and `listSecrets` ([PLAN](../PLAN.md) Phase 5.2).
 
-The MVP slice (types, hooks, defaults, acceptance, PRs) is in [Slice 2](../slices/02-apim-consumption.md) and is not repeated here. This page holds the full resource table, every `APIM-T` scenario with its tier, the cost-tier test plan, and the pitfalls. Provider call sequences and the defaults azurerm dereferences are in [API Management provider notes](api-management-provider-notes.md).
+This page holds the full resource table, every `APIM-T` scenario with its tier, the cost-tier test plan, and the pitfalls. Provider call sequences, hooks, and the defaults azurerm dereferences are in [API Management provider notes](api-management-provider-notes.md).
 
 Gateway runtime is out of scope. There is no proxying through APIs, no policy execution, no subscription-key validation, and no `*.azure-api.net` host handling. The derived `gatewayUrl` is a string that does not resolve. Policies are stored as opaque XML. Nothing on this page covers a data plane.
 

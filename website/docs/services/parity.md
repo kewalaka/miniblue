@@ -38,7 +38,7 @@ This page lists what miniblue implements, stubs, and omits compared to Azure API
 | Compute Catalog (VM sizes, SKUs, images) | -- | Full | Full | -- | -- | Static catalog used by Terraform plan |
 | User-Assigned Managed Identities | Full | Full | Full | Full | Full (PATCH) | Deterministic `principalId`/`clientId`/`tenantId` |
 | RBAC (role assignments + definitions) | Full | Full | Full | Full | - | Stored only; no access is enforced |
-| Policy Definitions (`Microsoft.Authorization/policyDefinitions@2023-04-01`) | Full | Full | Full | Full | - | Custom definitions at subscription scope only, served by the [ARM engine](../architecture/arm-engine.md) as raw passthrough. No built-in definitions, not evaluated |
+| Policy Definitions (`Microsoft.Authorization/policyDefinitions@2023-04-01`) | Full | Full | Full | Full | - | Custom definitions at subscription scope only, served by the [ARM engine](../architecture/overview.md) as raw passthrough. No built-in definitions, not evaluated |
 | Key Vault Vaults | Full | Full | Full | Full | Full (PATCH) | `checkNameAvailability`, access policy updates, soft-deleted vault lookup/purge, and synchronous LRO headers |
 | Cosmos DB SQL Databases & Containers (ARM) | Full | Full | Full | Full | - | |
 | Cosmos DB Table API (ARM) | Full | Full | Full | Full | - | Throughput settings supported |

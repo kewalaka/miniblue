@@ -78,7 +78,7 @@ The following resources work with the `hashicorp/azurerm` provider (v3.x and v4.
 
 See the [Terraform guide](../guides/terraform.md) for a full working example.
 
-The `Azure/azapi` provider (`azapi_resource`) is used for resource types served by the [ARM engine](../architecture/arm-engine.md):
+The `Azure/azapi` provider (`azapi_resource`) works against resource types served by the [ARM engine](../architecture/overview.md):
 
 | azapi resource type | miniblue Service |
 |---------------------|-----------------|
@@ -104,7 +104,7 @@ POST /cosmosdb/{account}/dbs/{db}/colls/{coll}/docs
 
 | Parameter | Notes |
 |-----------|-------|
-| `api-version` | Accepted but not enforced, except for types served by the [ARM engine](../architecture/arm-engine.md), such as Policy Definitions, which reject versions they do not list with `400 InvalidApiVersionParameter`. |
+| `api-version` | Required on ARM calls; validated as `YYYY-MM-DD` with an optional suffix on types served by the [ARM engine](../architecture/overview.md). |
 
 ## Error format
 

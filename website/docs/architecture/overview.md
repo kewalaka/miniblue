@@ -1,117 +1,49 @@
 # Architecture
 
-*Last updated: April 2026*
-
-## Diagram
-
-![miniblue architecture](miniblue-architecture.png)
-
-[Download .drawio source](miniblue-architecture.drawio)
-
 ## Request flow
 
 ```
-Client (curl/azlocal/Terraform/SDK)
+Client: Terraform, Azure CLI, or Azure SDK
     |
     v
 HTTP :4566  or  HTTPS :4567
     |
     v
-Chi Router (middleware chain)
+HTTP Router and Middleware
     |
-    +-- StructuredLogger (JSON logs)
-    +-- PanicRecovery (returns 500 instead of crashing)
-    +-- RequestID (x-ms-request-id header)
-    +-- AzureHeaders (x-ms-version, correlation IDs)
-    +-- APIVersionCheck (rejects ARM calls without ?api-version=)
+    +-- StructuredLogger
+    +-- PanicRecovery
+    +-- RequestID and AzureHeaders
     |
     v
-Route Matching
+Route Dispatch
     |
-    +-- /health, /metrics  -->  Server handlers
-    +-- /metadata/*        -->  Metadata service
-    +-- /{tenant}/oauth2/* -->  Auth service (mock JWT)
-    +-- /subscriptions/*   -->  ARM services (RG, VNet, DNS, ACR, etc.)
-    +-- /blob/*            -->  Blob data plane
-    +-- /keyvault/*        -->  Key Vault data plane
-    +-- /cosmosdb/*        -->  Cosmos DB data plane
-    +-- /servicebus/*      -->  Service Bus data plane
-    +-- /appconfig/*       -->  App Configuration data plane
+    +-- /health, /metrics, /_miniblue/cloud.json  -->  Server endpoints
+    +-- /metadata/*                               -->  Cloud metadata and IMDS tokens
+    +-- /{tenant}/oauth2/*, /{tenant}/discovery/* -->  OIDC token and JWKS endpoints
+    +-- /v1.0/*                                   -->  Microsoft Graph Directory
+    +-- /subscriptions/*, /providers/*            -->  ARM Engine
+    +-- Host and path Data planes                 -->  Storage, Key Vault, App Configuration, ACR, Event Grid
     |
     v
-Service Handler
+Emulator State and Sidecar Provisioners
     |
-    v
-Store (Backend interface)
-    |
-    +-- MemoryBackend (default, in-process map)
-    +-- PostgresBackend (when DATABASE_URL is set)
+    +-- File-backed Store with atomic write-through
+    +-- Optional external SQL and PostgreSQL sidecar containers
 ```
 
-## Project structure
+## Module structure
 
-```
-cmd/
-  miniblue/       Server binary
-  azlocal/        CLI tool
-  healthcheck/    Docker healthcheck binary
+miniblue organizes product support into three module kinds:
 
-internal/
-  server/
-    server.go     Router setup, route registration
-    middleware.go  Azure headers, API version check
-    logging.go     Structured JSON logger, metrics
-  store/
-    backend.go    Backend interface
-    memory.go     In-memory implementation
-    postgres.go   PostgreSQL implementation
-    factory.go    Backend selection from env
-  azerr/
-    errors.go     Azure-compatible error responses
-  services/
-    acr/          Container Registry (ARM + Docker v2)
-    aci/          Container Instances (ARM + real Docker)
-    appconfig/    App Configuration (data plane)
-    auth/         OAuth2/OIDC (mock JWT tokens)
-    blob/         Blob Storage (data plane)
-    cosmosdb/     Cosmos DB (data plane)
-    dbmysql/      Database for MySQL (ARM stub)
-    dbpostgres/   Database for PostgreSQL (ARM + real Postgres)
-    dns/          DNS Zones (ARM)
-    eventgrid/    Event Grid (ARM + data plane)
-    functions/    Azure Functions (ARM stub)
-    identity/     Managed Identity (IMDS)
-    keyvault/     Key Vault (data plane)
-    metadata/     Cloud metadata endpoint
-    network/      Virtual Networks + Subnets (ARM)
-    queue/        Queue Storage (data plane)
-    redis/        Azure Cache for Redis (ARM + real Redis)
-    resourcegroups/ Resource Groups (ARM)
-    servicebus/   Service Bus (data plane)
-    sqldb/        Azure SQL Database (ARM stub)
-    subscriptions/ Subscriptions, Tenants, Providers (ARM)
-    table/        Table Storage (data plane)
-```
+- **Resource provider.** Declares an `arm.Type` registration and optional `arm.Hooks` on `internal/arm.Engine`. The engine handles ID parsing, canonicalization, `api-version` checks, scope and parent existence, Entra role-based access control, Azure Policy evaluation, resource locks, patch semantics, synchronous completion headers, and cascade deletes.
+- **Data plane.** Serves product-specific HTTP protocols for Blob, Queue, and Table Storage, Key Vault secrets, keys, and certificates, App Configuration key-values, Container Registry v2 manifests and blobs, and Event Grid webhook delivery. Each Data plane lives beside its Resource provider under `internal/providers/<product>/` and checks control-plane auth flags and Entra `dataActions` through a shared authorization module.
+- **Sidecar provisioner.** Connects from Resource provider `After` hooks to a user-supplied external database container such as `mcr.microsoft.com/mssql/azure-sql-db-server` or `postgres` to create and drop catalogs when configured.
 
-## Adding a new service
+## Emulator state
 
-1. Create `internal/services/yourservice/handler.go`.
-2. Implement `NewHandler(s *store.Store) *Handler` and `Register(r chi.Router)`.
-3. Register the service in `internal/server/server.go` (import and call in `setupRoutes`).
-4. Add the service to the health endpoint service list.
-5. Add the provider to `supportedProviders` in the subscriptions handler (if ARM).
-6. Write tests in `tests/yourservice_test.go`.
+All control-plane resources, Directory objects, and in-process Data plane records persist in one concrete file-backed `store.Store`. Every write serializes to a sibling `.tmp` file and renames atomically into place, so restarting miniblue preserves local state without an external backing database.
 
-## Storage
+## Identity and governance
 
-The `Store` wraps a `Backend` interface. All handlers use `*store.Store` without knowing which backend is active.
-
-- **Set, Get, and Delete.** Key-value operations.
-- **ListByPrefix.** Lists resources within a scope, such as all VNets in a resource group.
-- **DeleteByPrefix.** Runs cascade deletes, such as removing all child resources when deleting a resource group.
-
-Keys follow the pattern `service:subscriptionId:resourceGroupName:resourceName`.
-
-## Auth
-
-miniblue returns mock JWT tokens with valid structure (`header.payload.signature`). The payload includes `oid`, `tid`, and `appid` claims that Terraform and Azure SDKs parse. miniblue does not validate tokens.
+miniblue embeds an Entra ID Directory with users, groups, applications, and service principals, exposed over Microsoft Graph `/v1.0`, OIDC/JWKS endpoints, and Managed Identity IMDS token endpoints. Every startup seeds a bootstrap tenant, `Tenant Root Group`, default subscription, and bootstrap administrator application so native `az`, Terraform, and `DefaultAzureCredential` work out of the box while role assignments, Policy initiatives, Policy exemptions, and Resource locks are enforced along the full Scope chain. Set `MINIBLUE_AUTH_MODE=permissive` to bypass token, role, and policy checks in unit tests that exercise resource shapes in isolation.

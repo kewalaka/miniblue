@@ -1,6 +1,19 @@
 # API Management provider notes
 
-How the azurerm and azapi providers drive APIM, and what a miniblue response must contain for them to finish. This backs the scenarios in [API Management](api-management.md) and the hooks in [Slice 2](../slices/02-apim-consumption.md); it does not repeat the slice's defaults table or its short client-behaviour list.
+How the azurerm and azapi providers drive APIM, and what a miniblue response must contain for them to finish. This backs the scenarios in [API Management](api-management.md) ([PLAN](../PLAN.md) Phase 5.2).
+
+## Tier A hooks and defaults
+
+| Type | Validate | Defaults |
+|---|---|---|
+| `service` | `CheckName(^[a-zA-Z][a-zA-Z0-9-]*[a-zA-Z0-9]$, 1, 50)`; `location`; `sku.name` in the known set; `sku.capacity` (Consumption 0); `publisherEmail` and `publisherName` required, max 100 (`InvalidParameters`, `PublisherNameLengthOutOfBound`, `MissingSkuTypeCapacity`, `InvalidCharactersInServiceName`) | `customProperties` `{}` when absent; `virtualNetworkType=None`; `publicNetworkAccess=Enabled`; `disableGateway=false`; `platformVersion=stv2`; `notificationSenderEmail`; derived URLs (`gatewayUrl`, `gatewayRegionalUrl`, `managementApiUrl`, `scmUrl`, `portalUrl`, `developerPortalUrl`); `DefaultIdentity(doc, cur, uami)` |
+| `apis` | `path` required, max 400; `displayName` required, max 300; name part before `;rev=` 1 to 256, `^[^*#&+:<>?]+$` | `authenticationSettings` `{oAuth2AuthenticationSettings:[], openidAuthenticationSettings:[]}`; `subscriptionKeyParameterNames {header:"Ocp-Apim-Subscription-Key", query:"subscription-key"}`; `type=http`; `protocols=["https"]` when absent; `subscriptionRequired=true`; `apiRevision` from `;rev=N` (default `"1"`); `isCurrent=true`; `isOnline=true` |
+| `operations` | `displayName`, `method`, and `urlTemplate` required; name 1 to 80 | echo |
+| `products` | `displayName` required, max 300; `approvalRequired` only with `subscriptionRequired` | `state=notPublished`; `subscriptionRequired=true` |
+| `namedValues` | `displayName` 1 to 256, `^[A-Za-z0-9-._]+$`; exactly one of `value` and `keyVault` | `secret=false`; `tags=[]` |
+| `backends` | `url` required; `protocol` in `{http, soap}` | echo `credentials`, `proxy`, `tls`, `circuitBreaker` |
+
+Never emit `createdAtUtc`, never emit `hostnameConfigurations` unless the client sent it, and never seed default APIs or products.
 
 These notes come from the azurerm `v5.10.0` and go-azure-sdk read made during the spike, spot-checked against azurerm `main` for the API resource (`If-Match`, `;rev=` path) and the service resource (deleted-service lookup, purge flag, `tenant_access` gating). Line-level details drift between releases, so each claim not re-checked is tagged `(verify)` against the release a fixture pins. Nothing here was run against Azure.
 

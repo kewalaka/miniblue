@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/store"
-	"github.com/moabukar/miniblue/internal/store/storetest"
+	"github.com/kewalaka/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
 
 type widget struct {

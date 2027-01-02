@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/server"
 )
 
 func TestManagementPolicyPutGetDeleteEchoesPolicy(t *testing.T) {

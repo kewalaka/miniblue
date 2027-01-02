@@ -1,6 +1,6 @@
 package servicebus
 
-import "github.com/moabukar/miniblue/internal/store"
+import "github.com/kewalaka/miniblue/internal/store"
 
 // CleanupRG removes the namespaces, queues and topics of a resource group.
 func CleanupRG(s *store.Store, sub, rg string) {

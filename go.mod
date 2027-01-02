@@ -1,4 +1,4 @@
-module github.com/moabukar/miniblue
+module github.com/kewalaka/miniblue
 
 go 1.26
 

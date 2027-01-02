@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // NIC and disk handlers encode the stored maps without locking, so VM

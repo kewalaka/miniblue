@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moabukar/miniblue/internal/storageauth"
+	"github.com/kewalaka/miniblue/internal/storageauth"
 )
 
 func doTableRequest(t *testing.T, method, reqURL, body string, headers map[string]string) *http.Response {

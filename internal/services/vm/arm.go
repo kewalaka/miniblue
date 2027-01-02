@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/moabukar/miniblue/internal/services/compute"
+	"github.com/kewalaka/miniblue/internal/services/compute"
 )
 
 // ---------------------------------------------------------------------------

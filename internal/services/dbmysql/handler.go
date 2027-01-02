@@ -13,8 +13,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	_ "github.com/go-sql-driver/mysql"
-	"github.com/moabukar/miniblue/internal/azerr"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)

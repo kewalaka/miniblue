@@ -28,8 +28,8 @@ import (
 	"sync"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/moabukar/miniblue/internal/azerr"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // Azure AKS naming rule. Reject early so PUTs that would fail at real Azure

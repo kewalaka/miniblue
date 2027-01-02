@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/arm"
+	"github.com/kewalaka/miniblue/internal/arm"
 )
 
 // Sample describes one registered ARM resource type for conformance testing.

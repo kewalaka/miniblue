@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/moabukar/miniblue/internal/arm"
-	"github.com/moabukar/miniblue/internal/services/resourcegroups"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/arm"
+	"github.com/kewalaka/miniblue/internal/services/resourcegroups"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // spyT records failures and skips from internal run/coverage without failing

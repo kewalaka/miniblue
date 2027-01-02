@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/moabukar/miniblue/internal/services/identity"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/services/identity"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // ---------------------------------------------------------------------------

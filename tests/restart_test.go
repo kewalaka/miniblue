@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/server"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // A restart must not change what clients read back. The in-memory store keeps

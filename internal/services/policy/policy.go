@@ -2,7 +2,7 @@
 // generic ARM engine (internal/arm).
 package policy
 
-import "github.com/moabukar/miniblue/internal/arm"
+import "github.com/kewalaka/miniblue/internal/arm"
 
 // Register adds the policy types to reg. Policy definitions are pure
 // passthrough: no hooks, the engine stores the body as sent.

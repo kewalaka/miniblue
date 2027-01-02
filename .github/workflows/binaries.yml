@@ -40,7 +40,7 @@ jobs:
           EXT=""
           if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
           VERSION="${GITHUB_REF#refs/tags/v}"
-          LDFLAGS="-s -w -X github.com/moabukar/miniblue/internal/server.Version=${VERSION}"
+          LDFLAGS="-s -w -X github.com/kewalaka/miniblue/internal/server.Version=${VERSION}"
           go build -ldflags="${LDFLAGS}" -o miniblue-${{ matrix.goos }}-${{ matrix.goarch }}${EXT} ./cmd/miniblue
           go build -ldflags="${LDFLAGS}" -o azlocal-${{ matrix.goos }}-${{ matrix.goarch }}${EXT} ./cmd/azlocal
 

@@ -1,6 +1,6 @@
 package storageaccounts
 
-import "github.com/moabukar/miniblue/internal/store"
+import "github.com/kewalaka/miniblue/internal/store"
 
 // CleanupRG removes the storage accounts of a resource group and their ARM
 // children (blob containers, management policies, service properties).

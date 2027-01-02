@@ -1,6 +1,6 @@
 # miniblue Java example
 
-This example runs four Azure services against [miniblue](https://github.com/moabukar/miniblue), a free, open-source local Azure emulator.
+This example runs four Azure services against [miniblue](https://github.com/kewalaka/miniblue), a free, open-source local Azure emulator.
 
 All calls go to `http://localhost:4566` using the built-in `java.net.http.HttpClient`. No Azure subscription or credentials are required.
 
@@ -15,7 +15,7 @@ All calls go to `http://localhost:4566` using the built-in `java.net.http.HttpCl
 ## Start miniblue
 
 ```bash
-docker run -p 4566:4566 -p 4567:4567 moabukar/miniblue:latest
+docker run -p 4566:4566 -p 4567:4567 kewalaka/miniblue:latest
 ```
 
 ## Run the example

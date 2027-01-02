@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/moabukar/miniblue/internal/azerr"
-	"github.com/moabukar/miniblue/internal/token"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/token"
 )
 
 func TestCheckName(t *testing.T) {

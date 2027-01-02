@@ -3,7 +3,7 @@ package keyvault
 import (
 	"strings"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // CleanupRG removes the vaults of a resource group and their data-plane

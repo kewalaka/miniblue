@@ -30,7 +30,7 @@
 ## Homebrew (macOS / Linux)
 
 ```bash
-brew tap moabukar/tap
+brew tap kewalaka/tap
 brew install miniblue
 ```
 
@@ -43,13 +43,13 @@ Pull and run with a single command:
 === "Docker Hub"
 
     ```bash
-    docker run -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:latest
+    docker run -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:latest
     ```
 
 === "GitHub Container Registry"
 
     ```bash
-    docker run -p 4566:4566 -p 443:4567 -p 4567:4567 ghcr.io/moabukar/miniblue:latest
+    docker run -p 4566:4566 -p 443:4567 -p 4567:4567 ghcr.io/kewalaka/miniblue:latest
     ```
 
 Verify it is running:
@@ -71,7 +71,7 @@ curl http://localhost:4566/health
 ### From source (Go 1.26+)
 
 ```bash
-git clone https://github.com/moabukar/miniblue.git
+git clone https://github.com/kewalaka/miniblue.git
 cd miniblue
 make build
 ```
@@ -100,8 +100,8 @@ This copies `azlocal` to `/usr/local/bin/azlocal`.
 ### go install
 
 ```bash
-go install github.com/moabukar/miniblue/cmd/miniblue@latest
-go install github.com/moabukar/miniblue/cmd/azlocal@latest
+go install github.com/kewalaka/miniblue/cmd/miniblue@latest
+go install github.com/kewalaka/miniblue/cmd/azlocal@latest
 ```
 
 ## Build from source
@@ -112,7 +112,7 @@ Requirements:
 - Make (optional)
 
 ```bash
-git clone https://github.com/moabukar/miniblue.git
+git clone https://github.com/kewalaka/miniblue.git
 cd miniblue
 go build -o bin/miniblue ./cmd/miniblue
 go build -o bin/azlocal ./cmd/azlocal

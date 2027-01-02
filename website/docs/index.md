@@ -13,7 +13,7 @@ miniblue is a free, open-source Azure emulator that runs on your machine. Test y
 Azure developers often run five or more separate emulators, such as Azurite, the Cosmos DB Emulator, and Functions Core Tools, for local development. miniblue replaces them with one binary on one port.
 
 ```bash
-docker run -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:latest
+docker run -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:latest
 ```
 
 That's it. 32 Azure services are now running locally.
@@ -59,10 +59,10 @@ That's it. 32 Azure services are now running locally.
 
 ```bash
 # Install
-go install github.com/moabukar/miniblue/cmd/miniblue@latest
+go install github.com/kewalaka/miniblue/cmd/miniblue@latest
 
 # Or use Docker
-docker run -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:latest
+docker run -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:latest
 
 # Create a resource group
 curl -X PUT "http://localhost:4566/subscriptions/sub1/resourcegroups/myRG?api-version=2020-06-01" \

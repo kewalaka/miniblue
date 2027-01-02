@@ -3,8 +3,8 @@ package tests
 import (
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/arm/armtest"
-	"github.com/moabukar/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/arm/armtest"
+	"github.com/kewalaka/miniblue/internal/server"
 )
 
 func TestARMConformance(t *testing.T) {

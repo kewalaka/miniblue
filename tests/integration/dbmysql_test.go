@@ -10,7 +10,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/server"
 	"github.com/testcontainers/testcontainers-go/modules/mysql"
 )
 

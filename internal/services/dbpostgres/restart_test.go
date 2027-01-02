@@ -8,8 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/moabukar/miniblue/internal/store"
-	"github.com/moabukar/miniblue/internal/store/storetest"
+	"github.com/kewalaka/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store/storetest"
 )
 
 func do(s *store.Store, method, path string) *httptest.ResponseRecorder {

@@ -5,8 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/arm"
-	"github.com/moabukar/miniblue/internal/token"
+	"github.com/kewalaka/miniblue/internal/arm"
+	"github.com/kewalaka/miniblue/internal/token"
 )
 
 const skipPollingHeader = "X-Go-Azure-Sdk-Skip-Polling-Delay"

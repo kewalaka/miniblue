@@ -1,23 +1,33 @@
 # Security policy
 
-## Important note
+## Supported versions
 
-miniblue is a local development tool. It is not designed for production use and should never be exposed to the internet.
+miniblue is developed on the `main` branch. Security fixes apply only to `main` and the next tagged release.
+
+| Version | Supported |
+| --- | --- |
+| `main` and latest release | Yes |
+| Older commits and tags | No |
 
 ## Reporting a vulnerability
 
-If you discover a security vulnerability, report it privately:
+Do not report security vulnerabilities through public GitHub issues.
 
-1. Do not open a public issue.
-2. Email devopsbymo@gmail.com.
-3. Include a description of the vulnerability and steps to reproduce it.
+Report vulnerabilities privately through GitHub Private Vulnerability Reporting:
 
-We will respond within 48 hours and work with you to understand and address the issue.
+1. Open the repository **Security** tab.
+2. Select **Advisories** and then **Report a vulnerability**.
+3. Include a clear description of the issue, reproduction steps or proof of concept, and potential impact.
 
-## Scope
+If Private Vulnerability Reporting is unavailable, reach out to the repository maintainer through their GitHub profile `@kewalaka`.
 
-Because miniblue is a local emulator, security concerns focus on:
+## Response expectations
 
-- Preventing unintended network exposure
-- Keeping mock tokens distinct from real Azure tokens
-- Handling user-provided data safely in the in-memory store
+This is an open-source project maintained on a best-effort basis:
+
+- **Acknowledgement.** We aim to acknowledge reports within 7 days.
+- **Remediation.** Confirmed issues are triaged and patched on `main` as soon as practical, with credit given in the advisory if desired.
+
+## Scope notes
+
+miniblue is a local development and testing emulator and is not intended to be exposed to untrusted networks. Security concerns in scope include unintended network exposure, container execution boundaries, and keeping mock tokens distinct from real Azure credentials. Report vulnerabilities in upstream dependencies such as Go packages or container base images to their respective maintainers.

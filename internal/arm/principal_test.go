@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/azerr"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 type authorizerFunc func(ctx context.Context, p Principal, action string, scope ID) error

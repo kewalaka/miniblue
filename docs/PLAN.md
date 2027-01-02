@@ -37,9 +37,9 @@ This plan sequences the cleanup and expansion of miniblue into agent-sized pull 
 
 **References.** `CODING_STANDARDS.md`.
 
-**Scope.** Rename the Go module path in `go.mod` and all Go imports from `github.com/moabukar/miniblue` to `github.com/kewalaka/miniblue`. Update repository links, container image references, and edit URIs in `.github/workflows/`, `Dockerfile`, `Makefile`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `website/mkdocs.yml`.
+**Scope.** Rename the Go module path in `go.mod` and all Go imports from `github.com/moabukar/miniblue` to `github.com/kewalaka/miniblue`. Migrate the documentation site from MkDocs at `website/mkdocs.yml` to Zensical at `website/zensical.toml`, hosted at `miniblue.kewalaka.nz`. Update repository links, container image references, and edit URIs in `.github/workflows/`, `Dockerfile`, `Makefile`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `website/`.
 
-**Completion criteria.** `rg "moabukar"` returns zero matches outside historical attribution in `LICENSE` or `NOTICE` if present, `go build ./...` and `go test -race ./...` pass, and `golangci-lint run ./...` exits zero.
+**Completion criteria.** `rg "moabukar"` returns zero matches outside upstream attribution in `LICENSE` and `README.md` and this task description, `zensical build --clean --strict` passes in `website/`, `go build ./...` and `go test -race ./...` pass, and `golangci-lint run ./...` exits zero.
 
 ## Phase 1: Clean-slate cutover and mechanical guardrails
 

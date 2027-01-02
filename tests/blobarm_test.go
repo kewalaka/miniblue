@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moabukar/miniblue/internal/server"
-	"github.com/moabukar/miniblue/internal/storageauth"
+	"github.com/kewalaka/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/storageauth"
 )
 
 const blobSub = "sub1"

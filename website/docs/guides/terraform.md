@@ -4,7 +4,7 @@ miniblue works with the official `hashicorp/azurerm` Terraform provider. This gu
 
 ## Prerequisites
 
-- miniblue running (`docker run -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:latest`)
+- miniblue running (`docker run -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:latest`)
 - Terraform 1.0+ installed
 - miniblue certificate trusted (see below)
 
@@ -257,7 +257,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       miniblue:
-        image: moabukar/miniblue:latest
+        image: kewalaka/miniblue:latest
         ports:
           - 4566:4566
           - 443:4567
@@ -270,7 +270,7 @@ jobs:
         run: |
           # Wait for miniblue to start and generate cert
           sleep 2
-          docker cp $(docker ps -q --filter ancestor=moabukar/miniblue:latest):/root/.miniblue/cert.pem /tmp/miniblue.pem
+          docker cp $(docker ps -q --filter ancestor=kewalaka/miniblue:latest):/root/.miniblue/cert.pem /tmp/miniblue.pem
           export SSL_CERT_FILE=/tmp/miniblue.pem
 
       - name: Terraform Init

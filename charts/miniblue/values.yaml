@@ -1,7 +1,7 @@
 replicaCount: 1
 
 image:
-  repository: moabukar/miniblue
+  repository: kewalaka/miniblue
   tag: latest
   pullPolicy: IfNotPresent
 

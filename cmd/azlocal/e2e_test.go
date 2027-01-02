@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/server"
 )
 
 func setupMiniblue() *httptest.Server {

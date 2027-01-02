@@ -61,5 +61,9 @@ package-lock.json
 # Certificates
 .miniblue/
 
+# Documentation site
+website/site/
+website/.cache/
+
 # Debug
 __debug_bin*

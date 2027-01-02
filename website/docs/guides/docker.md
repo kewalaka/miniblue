@@ -10,7 +10,7 @@
       -p 4566:4566 \
       -p 443:4567 \
       -p 4567:4567 \
-      moabukar/miniblue:latest
+      kewalaka/miniblue:latest
     ```
 
 === "GitHub Container Registry"
@@ -21,7 +21,7 @@
       -p 4566:4566 \
       -p 443:4567 \
       -p 4567:4567 \
-      ghcr.io/moabukar/miniblue:latest
+      ghcr.io/kewalaka/miniblue:latest
     ```
 
 Verify:
@@ -35,7 +35,7 @@ curl http://localhost:4566/health
 ```yaml
 services:
   miniblue:
-    image: moabukar/miniblue:latest
+    image: kewalaka/miniblue:latest
     ports:
       - "4566:4566"
       - "443:4567"
@@ -59,7 +59,7 @@ docker compose up -d
 ```yaml
 services:
   miniblue:
-    image: moabukar/miniblue:latest
+    image: kewalaka/miniblue:latest
     ports:
       - "4566:4566"
       - "443:4567"
@@ -127,7 +127,7 @@ docker run -d \
   -e PORT=8080 \
   -e TLS_PORT=8443 \
   -e LOG_LEVEL=debug \
-  moabukar/miniblue:latest
+  kewalaka/miniblue:latest
 ```
 
 See [Configuration](../getting-started/configuration.md) for all available variables.
@@ -143,7 +143,7 @@ docker run -d \
   -p 443:4567 \
   -p 4567:4567 \
   -v ~/.miniblue:/root/.miniblue \
-  moabukar/miniblue:latest
+  kewalaka/miniblue:latest
 ```
 
 The certificate is now available at `~/.miniblue/cert.pem` on your host.
@@ -151,7 +151,7 @@ The certificate is now available at `~/.miniblue/cert.pem` on your host.
 ## Building the image locally
 
 ```bash
-git clone https://github.com/moabukar/miniblue.git
+git clone https://github.com/kewalaka/miniblue.git
 cd miniblue
 docker build -t miniblue:local .
 docker run -p 4566:4566 -p 443:4567 -p 4567:4567 miniblue:local

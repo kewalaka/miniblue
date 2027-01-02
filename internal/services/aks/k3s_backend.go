@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // k3sImage is the upstream Rancher k3s image. Pinned to a known-good patch

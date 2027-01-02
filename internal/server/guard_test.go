@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/moabukar/miniblue/internal/arm"
+	"github.com/kewalaka/miniblue/internal/arm"
 )
 
 func TestCheckEngineOverlap_PanicsOnOverlap(t *testing.T) {

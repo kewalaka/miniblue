@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/server"
 )
 
 const storageAccountsPath = "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/"

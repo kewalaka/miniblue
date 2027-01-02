@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ package tests
 import (
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/token"
+	"github.com/kewalaka/miniblue/internal/token"
 )
 
 func TestSubscriptionsAndTenants(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // CleanupRG removes any real backend containers (k3s) attached to AKS

@@ -1,6 +1,6 @@
 package tests
 
-import "github.com/moabukar/miniblue/internal/arm/armtest"
+import "github.com/kewalaka/miniblue/internal/arm/armtest"
 
 var policySamples = []armtest.Sample{
 	{

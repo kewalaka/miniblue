@@ -5,7 +5,7 @@ Run miniblue inside a Kubernetes cluster (kind, minikube, EKS, AKS, GKE, or OrbS
 ## Quick install
 
 ```bash
-git clone https://github.com/moabukar/miniblue.git
+git clone https://github.com/kewalaka/miniblue.git
 helm install miniblue ./miniblue/charts/miniblue
 ```
 
@@ -120,7 +120,7 @@ Stub mode is the default for ACI and AKS, so `terraform apply` against the chart
 | Key | Default | Description |
 |---|---|---|
 | `replicaCount` | `1` | Use `1` unless you also set `databaseUrl` / `databaseUrlSecret` (the file backend is single-pod) |
-| `image.repository` | `moabukar/miniblue` | Image repo |
+| `image.repository` | `kewalaka/miniblue` | Image repo |
 | `image.tag` | `latest` | Pin to a version (`0.6.0`) for reproducibility |
 | `service.type` | `ClusterIP` | `ClusterIP`, `NodePort`, or `LoadBalancer` |
 | `service.httpPort` | `4566` | HTTP port |

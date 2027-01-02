@@ -11,9 +11,9 @@
 <p align="center">
   <a href="https://golang.org"><img src="https://img.shields.io/badge/go-1.26+-blue.svg" alt="Go Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
-  <a href="https://github.com/moabukar/miniblue/actions/workflows/ci.yml"><img src="https://github.com/moabukar/miniblue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://hub.docker.com/r/moabukar/miniblue"><img src="https://img.shields.io/badge/docker-moabukar%2Fminiblue-blue?logo=docker" alt="Docker"></a>
-  <a href="https://miniblue.io"><img src="https://img.shields.io/badge/docs-miniblue.io-blue" alt="Docs"></a>
+  <a href="https://github.com/kewalaka/miniblue/actions/workflows/ci.yml"><img src="https://github.com/kewalaka/miniblue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://hub.docker.com/r/kewalaka/miniblue"><img src="https://img.shields.io/badge/docker-kewalaka%2Fminiblue-blue?logo=docker" alt="Docker"></a>
+  <a href="https://miniblue.kewalaka.nz"><img src="https://img.shields.io/badge/docs-miniblue.kewalaka.nz-blue" alt="Docs"></a>
 </p>
 
 <p align="center">Run local Azure services from one binary without an Azure account.</p>
@@ -26,10 +26,10 @@
 
 ```bash
 # Homebrew
-brew tap moabukar/tap && brew install miniblue
+brew tap kewalaka/tap && brew install miniblue
 
 # Or Docker
-docker run -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:latest
+docker run -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:latest
 ```
 
 Then interact with it:
@@ -104,7 +104,7 @@ This configuration targets azurerm v4 and v5 (CI runs 5.10.0). The `skip_provide
 | File persistence | `PERSISTENCE=1` |
 | Postgres persistence | `DATABASE_URL=postgres://...` |
 
-Real backends shell out to the host Docker daemon. The default `moabukar/miniblue:latest` image is `FROM scratch` and has no Docker CLI, so use the binary install (Homebrew or the releases page) or the `full` Docker target, which includes it:
+Real backends shell out to the host Docker daemon. The default `kewalaka/miniblue:latest` image is `FROM scratch` and has no Docker CLI, so use the binary install (Homebrew or the releases page) or the `full` Docker target, which includes it:
 
 ```bash
 docker build --target=full -t miniblue:full .
@@ -125,20 +125,20 @@ miniblue stops and removes its k3s containers on graceful shutdown (`SIGTERM`, `
 | `SERVICES` | all | Comma-separated list to enable selectively |
 | `PERSISTENCE` | off | Set to `1` for file-based persistence |
 
-See the full configuration reference in the [docs](https://miniblue.io/getting-started/configuration/).
+See the full configuration reference in the [docs](https://miniblue.kewalaka.nz/getting-started/configuration/).
 
 ## Documentation
 
-Full documentation is at [miniblue.io](https://miniblue.io):
+Full documentation is at [miniblue.kewalaka.nz](https://miniblue.kewalaka.nz):
 
-- [Installation](https://miniblue.io/getting-started/installation/) (Homebrew, Docker, binary, Helm)
-- [Quick Start](https://miniblue.io/getting-started/quickstart/)
-- [Terraform Guide](https://miniblue.io/guides/terraform/)
-- [Pulumi Guide](https://miniblue.io/guides/pulumi/)
-- [SDK Guide](https://miniblue.io/guides/sdk/) (Python, Go, JavaScript)
-- [CLI Reference](https://miniblue.io/guides/azure-cli/)
-- [API Parity Matrix](https://miniblue.io/services/parity/)
-- [Architecture](https://miniblue.io/architecture/overview/)
+- [Installation](https://miniblue.kewalaka.nz/getting-started/installation/) (Homebrew, Docker, binary, Helm)
+- [Quick Start](https://miniblue.kewalaka.nz/getting-started/quickstart/)
+- [Terraform Guide](https://miniblue.kewalaka.nz/guides/terraform/)
+- [Pulumi Guide](https://miniblue.kewalaka.nz/guides/pulumi/)
+- [SDK Guide](https://miniblue.kewalaka.nz/guides/sdk/) (Python, Go, JavaScript)
+- [CLI Reference](https://miniblue.kewalaka.nz/guides/azure-cli/)
+- [API Parity Matrix](https://miniblue.kewalaka.nz/services/parity/)
+- [Architecture](https://miniblue.kewalaka.nz/architecture/overview/)
 
 ## Contributing
 

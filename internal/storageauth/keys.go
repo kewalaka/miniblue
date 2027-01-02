@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"strings"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // SharedKeyContextKeyPrefix is the store key prefix for ARM-created accounts (data-plane auth).

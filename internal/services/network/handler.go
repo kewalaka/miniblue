@@ -7,8 +7,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/moabukar/miniblue/internal/azerr"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // The struct definitions below mirror the Microsoft.Network/virtualNetworks

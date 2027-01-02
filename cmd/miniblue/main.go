@@ -22,8 +22,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/moabukar/miniblue/internal/server"
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 func main() {
@@ -57,7 +57,7 @@ Endpoints:
   /metrics                Request metrics
   /_miniblue/reset        Wipe all state
 
-Documentation: https://moabukar.github.io/miniblue`)
+Documentation: https://miniblue.kewalaka.nz`)
 			return
 		case "--version", "-v", "version":
 			fmt.Printf("miniblue %s\n", server.Version)

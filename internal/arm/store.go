@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // Reader provides lock-free reads against the ARM store. Backend errors are

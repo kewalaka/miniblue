@@ -136,7 +136,7 @@ docker run -p 8080:8080 -p 8443:8443 \
   -e PORT=8080 \
   -e TLS_PORT=8443 \
   -e LOG_LEVEL=debug \
-  moabukar/miniblue:latest
+  kewalaka/miniblue:latest
 ```
 
 To access the generated certificate from the host, mount the cert directory:
@@ -144,7 +144,7 @@ To access the generated certificate from the host, mount the cert directory:
 ```bash
 docker run -p 4566:4566 -p 443:4567 -p 4567:4567 \
   -v ~/.miniblue:/root/.miniblue \
-  moabukar/miniblue:latest
+  kewalaka/miniblue:latest
 ```
 
 ## Health check
@@ -172,4 +172,4 @@ curl http://localhost:4566/health
 miniblue uses in-memory storage by default. All data is cleared when the process exits. This keeps tests fast and repeatable.
 
 !!! info "Persistent storage"
-    File-backed persistent storage is on the [roadmap](https://github.com/moabukar/miniblue). Contributions welcome.
+    File-backed persistent storage is on the [roadmap](https://github.com/kewalaka/miniblue). Contributions welcome.

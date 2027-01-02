@@ -1,6 +1,6 @@
 package cosmosdb
 
-import "github.com/moabukar/miniblue/internal/store"
+import "github.com/kewalaka/miniblue/internal/store"
 
 // CleanupRG removes the Cosmos DB accounts, SQL databases and containers of a
 // resource group.

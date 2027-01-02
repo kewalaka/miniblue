@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/moabukar/miniblue/internal/server"
+	"github.com/kewalaka/miniblue/internal/server"
 )
 
 // TestDeleteStorageAccountIsSynchronous verifies the Delete Storage Account

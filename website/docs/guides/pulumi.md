@@ -4,7 +4,7 @@ miniblue works with Pulumi through dynamic providers. No Azure credentials are n
 
 ## Prerequisites
 
-- miniblue running (`./bin/miniblue` or `docker run -p 4566:4566 moabukar/miniblue:latest`)
+- miniblue running (`./bin/miniblue` or `docker run -p 4566:4566 kewalaka/miniblue:latest`)
 - Python 3.8+
 - Pulumi CLI installed
 

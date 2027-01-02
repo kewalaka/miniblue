@@ -7,7 +7,7 @@ This guide walks through creating a resource group, storing a secret in Key Vaul
 === "Docker"
 
     ```bash
-    docker run -d --name miniblue -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:latest
+    docker run -d --name miniblue -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:latest
     ```
 
 === "Binary"

@@ -3,7 +3,7 @@ package vm
 import (
 	"os"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 // CleanupRG detaches the NICs and disks of every VM of the given

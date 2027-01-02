@@ -1,0 +1,125 @@
+[project]
+site_name = "miniblue"
+site_url = "https://miniblue.kewalaka.nz/"
+site_description = "Local Azure development. One binary. No account needed."
+repo_url = "https://github.com/kewalaka/miniblue"
+repo_name = "kewalaka/miniblue"
+edit_uri = "edit/main/website/docs/"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting Started" = [
+    { "Installation" = "getting-started/installation.md" },
+    { "Quick Start" = "getting-started/quickstart.md" },
+    { "Configuration" = "getting-started/configuration.md" },
+  ] },
+  { "Guides" = [
+    { "Terraform" = "guides/terraform.md" },
+    { "Terraform acceptance tests" = "guides/acceptance-tests.md" },
+    { "Pulumi" = "guides/pulumi.md" },
+    { "SDKs (Python, Go, JS)" = "guides/sdk.md" },
+    { "azlocal CLI" = "guides/azlocal.md" },
+    { "CLI Reference" = "guides/azure-cli.md" },
+    { "Docker" = "guides/docker.md" },
+    { "Helm / Kubernetes" = "guides/helm.md" },
+  ] },
+  { "Services" = [
+    { "Overview" = "services/overview.md" },
+    { "API Parity Matrix" = "services/parity.md" },
+    { "Resource Groups" = "services/resource-groups.md" },
+    { "Storage Accounts" = "services/storage-accounts.md" },
+    { "Blob Storage" = "services/blob-storage.md" },
+    { "Table Storage" = "services/table-storage.md" },
+    { "Queue Storage" = "services/queue-storage.md" },
+    { "Key Vault" = "services/key-vault.md" },
+    { "Cosmos DB" = "services/cosmos-db.md" },
+    { "Service Bus" = "services/service-bus.md" },
+    { "Event Grid" = "services/event-grid.md" },
+    { "App Configuration" = "services/app-configuration.md" },
+    { "Azure Functions" = "services/functions.md" },
+    { "Virtual Networks" = "services/virtual-networks.md" },
+    { "Public IP Addresses" = "services/public-ip-addresses.md" },
+    { "Network Security Groups" = "services/network-security-groups.md" },
+    { "Network Interfaces" = "services/network-interfaces.md" },
+    { "Load Balancer" = "services/load-balancer.md" },
+    { "Application Gateway" = "services/application-gateway.md" },
+    { "DNS Zones" = "services/dns-zones.md" },
+    { "Container Registry" = "services/container-registry.md" },
+    { "Container Instances" = "services/container-instances.md" },
+    { "Kubernetes Service (AKS)" = "services/kubernetes-service.md" },
+    { "Virtual Machines" = "services/virtual-machines.md" },
+    { "Managed Disks" = "services/managed-disks.md" },
+    { "Managed Identity" = "services/managed-identity.md" },
+    { "RBAC" = "services/rbac.md" },
+    { "DB for PostgreSQL" = "services/database-postgresql.md" },
+    { "DB for MySQL" = "services/database-mysql.md" },
+    { "Azure SQL Database" = "services/database-sql.md" },
+    { "Azure Cache for Redis" = "services/redis.md" },
+  ] },
+  { "Architecture" = [
+    { "Overview" = "architecture/overview.md" },
+    { "Scope and Philosophy" = "architecture/scope.md" },
+  ] },
+  { "Contributing" = "contributing.md" },
+]
+
+[project.theme]
+language = "en"
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.expand",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "search.suggest",
+]
+
+[project.theme.icon]
+repo = "fontawesome/brands/github"
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "blue"
+accent = "light blue"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "blue"
+accent = "light blue"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/kewalaka/miniblue"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/docker"
+link = "https://hub.docker.com/r/kewalaka/miniblue"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true

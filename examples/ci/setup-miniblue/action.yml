@@ -16,7 +16,7 @@ runs:
       run: |
         docker run -d --name miniblue \
           -p 4566:4566 -p 443:4567 -p 4567:4567 \
-          moabukar/miniblue:${{ inputs.version }}
+          kewalaka/miniblue:${{ inputs.version }}
 
     - name: Wait for ready
       if: inputs.wait == 'true'

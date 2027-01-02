@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moabukar/miniblue/internal/store"
+	"github.com/kewalaka/miniblue/internal/store"
 )
 
 func backends() map[string]func() *store.Store {

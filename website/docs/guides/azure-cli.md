@@ -6,12 +6,12 @@ Use `azlocal` to interact with miniblue. It works out of the box with no authent
 
 ```bash
 # From source
-git clone https://github.com/moabukar/miniblue.git
+git clone https://github.com/kewalaka/miniblue.git
 cd miniblue && make build
 sudo make install
 
 # Or with Go
-go install github.com/moabukar/miniblue/cmd/azlocal@latest
+go install github.com/kewalaka/miniblue/cmd/azlocal@latest
 ```
 
 ## Quick start

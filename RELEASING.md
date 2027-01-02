@@ -38,16 +38,16 @@ When you push a tag matching `v*`:
 | Step | Pipeline | Result |
 |------|----------|--------|
 | Build multi-arch image | `release.yml` | linux/amd64 + linux/arm64 |
-| Push to Docker Hub | `release.yml` | `moabukar/miniblue:0.1.0` + `:latest` |
-| Push to GHCR | `release.yml` | `ghcr.io/moabukar/miniblue:0.1.0` + `:latest` |
+| Push to Docker Hub | `release.yml` | `kewalaka/miniblue:0.1.0` + `:latest` |
+| Push to GHCR | `release.yml` | `ghcr.io/kewalaka/miniblue:0.1.0` + `:latest` |
 | Run tests | `ci.yml` | Build + test + vet + lint |
-| Deploy docs | `docs.yml` | moabukar.github.io/miniblue (if website/ changed) |
+| Deploy docs | `docs.yml` | miniblue.kewalaka.nz (if website/ changed) |
 
 ### 4. Create GitHub release (optional)
 
 ```bash
 gh release create v0.2.1 \
-  --repo moabukar/miniblue \
+  --repo kewalaka/miniblue \
   --title "v0.2.1" \
   --notes "Bug fixes, scratch Dockerfile, updated docs."
 ```
@@ -56,11 +56,11 @@ gh release create v0.2.1 \
 
 ```bash
 # Check images exist
-docker pull moabukar/miniblue:0.1.0
-docker pull ghcr.io/moabukar/miniblue:0.1.0
+docker pull kewalaka/miniblue:0.1.0
+docker pull ghcr.io/kewalaka/miniblue:0.1.0
 
 # Smoke test
-docker run -p 4566:4566 -p 443:4567 -p 4567:4567 moabukar/miniblue:0.1.0 &
+docker run -p 4566:4566 -p 443:4567 -p 4567:4567 kewalaka/miniblue:0.1.0 &
 sleep 2
 curl http://localhost:4566/health
 ```

@@ -1,7 +1,7 @@
 /*
  * miniblue .NET example
  *
- * Start miniblue: docker run -p 4566:4566 moabukar/miniblue:latest
+ * Start miniblue: docker run -p 4566:4566 kewalaka/miniblue:latest
  * Run:            dotnet run
  *
  * Demonstrates Resource Groups, Key Vault, Blob Storage, and Cosmos DB

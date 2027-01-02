@@ -1,7 +1,7 @@
 services:
   miniblue:
     build: .
-    image: moabukar/miniblue:latest
+    image: kewalaka/miniblue:latest
     ports:
       - "4566:4566"
       - "443:4567"

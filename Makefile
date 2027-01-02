@@ -1,9 +1,9 @@
 .PHONY: build test docker-build docker-run lint clean install
 
 BINARY_NAME=miniblue
-DOCKER_IMAGE=moabukar/miniblue
+DOCKER_IMAGE=kewalaka/miniblue
 VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS=-ldflags="-s -w -X github.com/moabukar/miniblue/internal/server.Version=$(VERSION)"
+LDFLAGS=-ldflags="-s -w -X github.com/kewalaka/miniblue/internal/server.Version=$(VERSION)"
 
 build:
 	go build $(LDFLAGS) -o bin/$(BINARY_NAME) ./cmd/miniblue

@@ -4,8 +4,8 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	"github.com/moabukar/miniblue/internal/arm"
-	"github.com/moabukar/miniblue/internal/token"
+	"github.com/kewalaka/miniblue/internal/arm"
+	"github.com/kewalaka/miniblue/internal/token"
 )
 
 // CORS adds permissive CORS headers for local development.

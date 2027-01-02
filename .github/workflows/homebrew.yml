@@ -12,7 +12,7 @@ jobs:
         uses: mislav/bump-homebrew-formula-action@ccf2332299a883f6af50a1d2d41e5df7904dd769 # v4.1
         with:
           formula-name: miniblue
-          homebrew-tap: moabukar/homebrew-tap
+          homebrew-tap: kewalaka/homebrew-tap
           tag-name: ${{ github.ref_name }}
           commit-message: "feat: Bump miniblue to {{version}}"
         env:

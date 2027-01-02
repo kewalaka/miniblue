@@ -3,7 +3,7 @@ package com.miniblue.example;
 /*
  * miniblue Java example
  *
- * Start miniblue: docker run -p 4566:4566 moabukar/miniblue:latest
+ * Start miniblue: docker run -p 4566:4566 kewalaka/miniblue:latest
  * Run:            mvn -q compile exec:java
  *
  * Demonstrates Resource Groups, Key Vault, Blob Storage, and Cosmos DB

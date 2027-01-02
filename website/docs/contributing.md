@@ -5,7 +5,7 @@ Contributions are welcome. This page covers project structure, how to add a new 
 ## Getting started
 
 ```bash
-git clone https://github.com/moabukar/miniblue.git
+git clone https://github.com/kewalaka/miniblue.git
 cd miniblue
 make build
 make test
@@ -57,8 +57,8 @@ miniblue/
     trust-cert.sh      # Trust self-signed cert
     az-login-local.sh  # Legacy (use azlocal instead)
   website/
-    docs/              # This documentation (mkdocs)
-    mkdocs.yml
+    docs/              # Documentation pages (Zensical)
+    zensical.toml
 ```
 
 ## Adding a new Azure service
@@ -77,7 +77,7 @@ import (
     "net/http"
 
     "github.com/go-chi/chi/v5"
-    "github.com/moabukar/miniblue/internal/store"
+    "github.com/kewalaka/miniblue/internal/store"
 )
 
 type Handler struct {
@@ -132,7 +132,7 @@ Edit `internal/server/server.go`:
 ```go
 import (
     // ... existing imports ...
-    "github.com/moabukar/miniblue/internal/services/yourservice"
+    "github.com/kewalaka/miniblue/internal/services/yourservice"
 )
 
 func (s *Server) setupRoutes() {
@@ -157,7 +157,7 @@ go test ./internal/services/yourservice/...
 
 ### 6. Update documentation
 
-Add a page under `website/docs/services/` and update `website/mkdocs.yml`.
+Add a page under `website/docs/services/` and update `website/zensical.toml`.
 
 ## Key patterns
 
@@ -188,7 +188,7 @@ Useful store methods:
 Use `internal/azerr` for Azure-compatible error responses:
 
 ```go
-import "github.com/moabukar/miniblue/internal/azerr"
+import "github.com/kewalaka/miniblue/internal/azerr"
 
 azerr.NotFound(w, "Microsoft.YourService/resources", name)
 azerr.BadRequest(w, "Invalid input")
@@ -212,7 +212,7 @@ r.Route("/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/prov
 
 ## Code style
 
-- Read [CODING_STANDARDS.md](https://github.com/moabukar/miniblue/blob/main/CODING_STANDARDS.md) at the repository root for design and review standards
+- Read [CODING_STANDARDS.md](https://github.com/kewalaka/miniblue/blob/main/CODING_STANDARDS.md) at the repository root for design and review standards
 - Run `go vet ./...` before committing
 - Use `gofmt` formatting
 - One service per package under `internal/services/`
@@ -249,7 +249,7 @@ make clean
 
 ## Reporting bugs
 
-Open an issue at [github.com/moabukar/miniblue/issues](https://github.com/moabukar/miniblue/issues) with:
+Open an issue at [github.com/kewalaka/miniblue/issues](https://github.com/kewalaka/miniblue/issues) with:
 
 - Steps to reproduce
 - Expected vs actual behaviour

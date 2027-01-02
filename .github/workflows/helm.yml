@@ -28,4 +28,4 @@ jobs:
       - name: Push chart
         run: |
           VERSION=${GITHUB_REF_NAME#v}
-          helm push miniblue-${VERSION}.tgz oci://ghcr.io/moabukar/charts
+          helm push miniblue-${VERSION}.tgz oci://ghcr.io/kewalaka/charts

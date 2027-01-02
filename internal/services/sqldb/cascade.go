@@ -1,6 +1,6 @@
 package sqldb
 
-import "github.com/moabukar/miniblue/internal/store"
+import "github.com/kewalaka/miniblue/internal/store"
 
 // CleanupRG removes the SQL servers and databases of a resource group.
 func CleanupRG(s *store.Store, sub, rg string) {

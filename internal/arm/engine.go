@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/moabukar/miniblue/internal/azerr"
+	"github.com/kewalaka/miniblue/internal/azerr"
 )
 
 var apiVersionRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$`)
